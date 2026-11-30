@@ -18,6 +18,7 @@ import math
 import threading
 import time
 import traceback
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -29,6 +30,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .patch import PatchError, session_patch, validate
 from .program import Program, ProgramError
+from .sampling import SampleSet
 from .scene_geom import map_json, scene_json
 from .session import Session
 from .source_views import auto_y, discover, merge, needs_y
@@ -41,26 +43,26 @@ WORKSPACE_VERSION = 1
 class AppError(Exception):
     """A command failed; reported to the client as {"error": {...}} with a status code."""
 
-    def __init__(self, message, status=400, **info):
+    def __init__(self, message: str, status: int = 400, **info):
         super().__init__(message)
         self.status = status
         self.info = {"message": message, **info}
 
 
 class Job:
-    def __init__(self, kind, target):
-        self.kind = kind
-        self.target = target
+    def __init__(self, kind: str, target: int):
+        self.kind = kind  # "sample" or "validate"
+        self.target = target  # number of scenes asked for
         self.done = 0
         self.started = time.monotonic()
-        self.finished = None
+        self.finished: float | None = None
         self.running = True
         self.stop = threading.Event()
-        self.error = None
-        self.note = None
+        self.error: dict | None = None
+        self.note: str | None = None
         self.last_push = 0.0
 
-    def to_json(self):
+    def to_json(self) -> dict:
         end = self.finished or time.monotonic()
         elapsed = end - self.started
         return {
@@ -80,9 +82,9 @@ class AppState:
     def __init__(self):
         self.lock = threading.RLock()
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scenic")
-        self.loop = None
-        self.clients = set()
-        self.workspace = {
+        self.loop: asyncio.AbstractEventLoop | None = None
+        self.clients: set[WebSocket] = set()
+        self.workspace: dict = {
             "program": {"source": "", "path": None, "mode2D": False, "params": {}},
             "source_rev": 0,
             "views": [],
@@ -91,30 +93,32 @@ class AppState:
             "seed": 0,
             "n": 1000,
         }
-        self.pending_nu = {}  # view name -> {label: p}, from a loaded workspace
-        self.session = None
-        self.job = None
-        self.validation = None
-        self.validation_samples = None
-        self._map_cache = {}
+        # view name -> {label: p}, from a loaded workspace
+        self.pending_nu: dict[str, dict[str, float]] = {}
+        self.session: Session | None = None
+        self.job: Job | None = None
+        self.validation: dict | None = None
+        # P′'s scenes and their view indices, from the last check
+        self.validation_samples: tuple[SampleSet, np.ndarray] | None = None
+        self._map_cache: dict[int, dict | None] = {}
 
     # --- messages ------------------------------------------------------------
 
-    def publish(self, msg):
+    def publish(self, msg: dict) -> None:
         """Send a message to every client. Safe to call from any thread."""
         if self.loop is None or not self.clients:
             return
         data = json.dumps(msg, allow_nan=False)
         asyncio.run_coroutine_threadsafe(self._broadcast(data), self.loop)
 
-    async def _broadcast(self, data):
+    async def _broadcast(self, data: str) -> None:
         for ws in list(self.clients):
             try:
                 await ws.send_text(data)
             except Exception:
                 self.clients.discard(ws)
 
-    def messages(self):
+    def messages(self) -> list[dict]:
         return [
             self.workspace_msg(),
             self.state_msg(),
@@ -122,11 +126,11 @@ class AppState:
             {"type": "validation", "validation": self.validation},
         ]
 
-    def workspace_msg(self):
+    def workspace_msg(self) -> dict:
         with self.lock:
             return {"type": "workspace", "workspace": json.loads(json.dumps(self.workspace))}
 
-    def state_msg(self):
+    def state_msg(self) -> dict:
         session = self.session
         state = session.state() if session is not None else {"n": 0}
         program_id = None
@@ -134,10 +138,10 @@ class AppState:
             program_id = str(id(session.samples.compiled))
         return {"type": "state", "state": state, "dirty": self.dirty(), "program_id": program_id}
 
-    def _on_session_change(self, _session):
+    def _on_session_change(self, _session: Session) -> None:
         self.publish(self.state_msg())
 
-    def push_job(self, force=False):
+    def push_job(self, force: bool = False) -> None:
         job = self.job
         if job is None:
             return
@@ -148,18 +152,18 @@ class AppState:
 
     # --- workspace -------------------------------------------------------------
 
-    def program(self):
+    def program(self) -> Program:
         p = self.workspace["program"]
         try:
             return Program(p["source"], p["path"], mode2D=p["mode2D"], params=p["params"])
         except ProgramError as exc:
             raise AppError(str(exc), where="program") from exc
 
-    def _program_key(self, program):
+    def _program_key(self, program: Program) -> tuple:
         return (program.source, str(program.path) if program.path else None, program.mode2D,
                 json.dumps(program.params, sort_keys=True, default=str))
 
-    def dirty(self):
+    def dirty(self) -> bool:
         """Whether the program or its settings changed since the scenes were sampled."""
         session = self.session
         if session is None or session.samples is None:
@@ -169,7 +173,14 @@ class AppState:
                 json.dumps(p["params"], sort_keys=True, default=str))
         return here != self._program_key(session.program)
 
-    def set_program(self, source=None, path=..., mode2D=None, params=None, external=False):
+    def set_program(
+        self,
+        source: str | None = None,
+        path=...,  # ... means leave the path unchanged
+        mode2D: bool | None = None,
+        params: dict | None = None,
+        external: bool = False,
+    ) -> None:
         views_changed = False
         with self.lock:
             p = self.workspace["program"]
@@ -188,7 +199,7 @@ class AppState:
             self.publish(self.workspace_msg())
         self.publish(self.state_msg())
 
-    def _rediscover(self):
+    def _rediscover(self) -> bool:
         """Update the source views (`param view_<name> = ...`) from the program. Under self.lock."""
         ws = self.workspace
         merged = merge(ws["views"], discover(ws["program"]["source"]))
@@ -202,7 +213,7 @@ class AppState:
             ws["preview"] = next((n for n in names if n != ws["f"]), None)
         return True
 
-    def _reconcile(self, specs):
+    def _reconcile(self, specs: list[dict]) -> list[dict]:
         """The client's specs, with source views as the program defines them.
 
         The client only chooses a source view's values or bins; its name,
@@ -215,7 +226,7 @@ class AppState:
                               for s in self.workspace["views"] if s.get("source")]
         return merge(specs, discovered)
 
-    def open_program(self, path, mode2D=None):
+    def open_program(self, path: str | Path, mode2D: bool | None = None) -> None:
         path = Path(path).expanduser()
         try:
             source = path.read_text()
@@ -223,7 +234,9 @@ class AppState:
             raise AppError(f"can't read {path}: {exc.strerror or exc}", where="program") from exc
         self.set_program(source, path, mode2D=mode2D, external=True)
 
-    def build_views(self, specs, f=None):
+    def build_views(
+        self, specs: list[dict], f: str | None = None
+    ) -> tuple[list[View], View | None, list[View]]:
         """View objects from specs, with errors listed per view."""
         views, errors, names = [], [], set()
         for i, spec in enumerate(specs):
@@ -249,7 +262,7 @@ class AppState:
         also = [v for v in views if v is not f_view]
         return views, f_view, also
 
-    def set_views(self, specs, f=None, preview=None):
+    def set_views(self, specs: list[dict], f: str | None = None, preview: str | None = None) -> dict:
         self.require_idle()
         specs = self._reconcile(specs)
         # Source views without values or bins wait for the next sample, which detects them.
@@ -287,7 +300,7 @@ class AppState:
             ws = self.workspace
             return {"resampling": resample, "views": ws["views"], "f": ws["f"], "preview": ws["preview"]}
 
-    def detect_rows(self, spec, n=300, seconds=5.0):
+    def detect_rows(self, spec: dict, n: int = 300, seconds: float = 5.0) -> list[tuple]:
         """Sampled values of a spec's arguments: from the cached scenes, or a short probe run."""
         if spec.get("source"):
             spec = next((s for s in self._reconcile([spec]) if s["name"] == spec["name"]), spec)
@@ -309,7 +322,7 @@ class AppState:
         except Exception as exc:
             raise AppError(error_info(exc, self)["message"], where="views", field="bindings") from exc
 
-    def set_preview(self, name):
+    def set_preview(self, name: str | None) -> None:
         with self.lock:
             self.workspace["preview"] = name
             if self.session is not None and self.session.samples is not None:
@@ -318,7 +331,7 @@ class AppState:
                 except KeyError as exc:
                     raise AppError(f"no preview view named {name!r}") from exc
 
-    def workspace_json(self):
+    def workspace_json(self) -> dict:
         with self.lock:
             ws = self.workspace
             nus = dict(self.pending_nu)
@@ -336,7 +349,7 @@ class AppState:
                 "nu": {k: v for k, v in nus.items() if any(s["name"] == k for s in ws["views"])},
             }
 
-    def load_workspace(self, data, sample=True):
+    def load_workspace(self, data: dict, sample: bool = True) -> None:
         self.require_idle()
         if data.get("version") != WORKSPACE_VERSION:
             raise AppError(f"unknown workspace version {data.get('version')!r}", where="workspace")
@@ -360,17 +373,17 @@ class AppState:
 
     # --- jobs ----------------------------------------------------------------------
 
-    def require_idle(self):
+    def require_idle(self) -> None:
         if self.job is not None and self.job.running:
             raise AppError("a job is running; stop it first", status=409, where="job")
 
-    def _start_job(self, kind, target, work):
+    def _start_job(self, kind: str, target: int, work: Callable[[Job], None]) -> Job:
         self.require_idle()
         job = Job(kind, target)
         self.job = job
         self.push_job(force=True)
 
-        def run():
+        def run() -> None:
             try:
                 work(job)
             except Exception as exc:
@@ -385,7 +398,7 @@ class AppState:
         self.executor.submit(run)
         return job
 
-    def start_sample(self, n, fresh=False, seed=None):
+    def start_sample(self, n: int, fresh: bool = False, seed: int | None = None) -> Job:
         n = int(n)
         if n <= 0:
             raise AppError("n must be positive", where="sample")
@@ -402,8 +415,8 @@ class AppState:
             program = self.program()
             preview = self.workspace["preview"]
 
-        def work(job):
-            def progress(done):
+        def work(job: Job) -> None:
+            def progress(done: int) -> None:
                 job.done = done
                 self.push_job()
 
@@ -439,7 +452,9 @@ class AppState:
 
         return self._start_job("sample", n, work)
 
-    def _detect_y(self, job, program, specs, names, seed):
+    def _detect_y(
+        self, job: Job, program: Program, specs: list[dict], names: list[str], seed: int
+    ) -> None:
         """Fill in values or bins for source views that have none, from a short probe. On the worker."""
         for name in names:
             spec = next(s for s in specs if s["name"] == name)
@@ -460,7 +475,7 @@ class AppState:
                             s[key] = done[key]
         self.publish(self.workspace_msg())
 
-    def start_validate(self, n, seed=None):
+    def start_validate(self, n: int, seed: int | None = None) -> Job:
         session = self.session
         if session is None or session.samples is None:
             raise AppError("sample the program first", where="validate")
@@ -469,8 +484,8 @@ class AppState:
         except PatchError as exc:
             raise AppError(str(exc), where="patch") from exc
 
-        def work(job):
-            def progress(result):
+        def work(job: Job) -> None:
+            def progress(result: dict) -> None:
                 job.done = result["n"]
                 self.validation = _public(result)
                 self.push_job()
@@ -484,19 +499,26 @@ class AppState:
 
         return self._start_job("validate", int(n), work)
 
-    def clear_validation(self):
+    def clear_validation(self) -> None:
         self.validation = None
         self.validation_samples = None
         self.publish({"type": "validation", "validation": None})
 
-    def stop(self):
+    def stop(self) -> None:
         if self.job is not None and self.job.running:
             self.job.stop.set()
             self.push_job(force=True)
 
     # --- scenes and maps ----------------------------------------------------------
 
-    def scenes(self, source="mu", view=None, value=None, count=12, seed=0):
+    def scenes(
+        self,
+        source: str = "mu",
+        view: str | None = None,
+        value: int | None = None,
+        count: int = 12,
+        seed: int = 0,
+    ) -> dict:
         session = self.session
         if session is None or session.samples is None:
             raise AppError("sample the program first", where="scenes")
@@ -549,7 +571,7 @@ class AppState:
                 out.append(item)
             return {"total": int(len(candidates)), "scenes": out}
 
-    def map(self):
+    def map(self) -> dict | None:
         session = self.session
         if session is None or session.samples is None:
             return None
@@ -560,7 +582,9 @@ class AppState:
         return self._map_cache[key]
 
 
-def probe_rows(program, args, seed, n=300, seconds=5.0):
+def probe_rows(
+    program: Program, args: list[str], seed: int, n: int = 300, seconds: float = 5.0
+) -> list[tuple]:
     """A short sample of argument values, for detecting a view's values. Runs on the worker."""
     from .sampling import SampleSet
 
@@ -571,7 +595,7 @@ def probe_rows(program, args, seed, n=300, seconds=5.0):
     return samples.rows(args)
 
 
-def _labels_of(session, name):
+def _labels_of(session: Session, name: str) -> list[str]:
     if name == session.view.name:
         return session.labels
     for g in session.also:
@@ -580,7 +604,14 @@ def _labels_of(session, name):
     raise AppError(f"no view named {name!r}", where="scenes")
 
 
-def _scene_values(session, i, source, idx, labels, view):
+def _scene_values(
+    session: Session,
+    i: int,
+    source: str,
+    idx: np.ndarray | None,
+    labels: list[str] | None,
+    view: str | None,
+) -> dict[str, str]:
     if source == "pprime":
         return {session.view.name: session.labels[int(idx[i])]} if idx is not None else {}
     out = {}
@@ -591,7 +622,7 @@ def _scene_values(session, i, source, idx, labels, view):
     return out
 
 
-def _short_repr(v, width=60):
+def _short_repr(v: object, width: int = 60) -> str:
     if isinstance(v, float):
         text = f"{v:.6g}"
     else:
@@ -599,7 +630,7 @@ def _short_repr(v, width=60):
     return text if len(text) <= width else text[: width - 1] + "…"
 
 
-def _view_of(exc, f_view, also):
+def _view_of(exc: Exception, f_view: View, also: list[View]) -> str | None:
     text = str(exc)
     for v in [f_view, *also]:
         if f"view {v.name!r}" in text:
@@ -607,7 +638,7 @@ def _view_of(exc, f_view, also):
     return None
 
 
-def _public(result):
+def _public(result: dict) -> dict:
     out = {k: v for k, v in result.items() if k not in ("y_idx", "source")}
     for k in ("mean_iters", "predicted_iters", "M"):
         if out.get(k) is not None and not math.isfinite(out[k]):
@@ -615,7 +646,7 @@ def _public(result):
     return out
 
 
-def error_info(exc, app=None):
+def error_info(exc: BaseException, app: AppState | None = None) -> dict:
     """A JSON description of an exception, with its line in the program if it has one."""
     info = {"message": f"{type(exc).__name__}: {exc}", "where": "job"}
     if isinstance(exc, AppError):
@@ -649,7 +680,7 @@ def error_info(exc, app=None):
     return info
 
 
-def create_app(state=None):
+def create_app(state: AppState | None = None) -> FastAPI:
     state = state or AppState()
 
     @asynccontextmanager
@@ -715,7 +746,7 @@ def create_app(state=None):
         state.stop()
         return {"ok": True}
 
-    def _session():
+    def _session() -> Session:
         if state.session is None or state.session.samples is None:
             raise AppError("sample the program first", where="nu")
         return state.session

@@ -26,7 +26,7 @@ import math
 PREFIX = "view_"
 
 
-def discover(source, filename="<scenic_scope>"):
+def discover(source: str, filename: str = "<scenic_scope>") -> list[dict] | None:
     """The `param view_<name> = <expr>` statements at the top level of a program.
 
     Returns [{"name", "param", "expr", "line"}] in program order, or None if the
@@ -59,21 +59,21 @@ def discover(source, filename="<scenic_scope>"):
     return found
 
 
-def one_line(text):
+def one_line(text: str) -> str:
     """An expression on one line: continuation backslashes and newlines become spaces."""
     return " ".join(text.replace("\\\n", " ").split())
 
 
-def record_arg(spec):
+def record_arg(spec: dict) -> str:
     """The expression the tool records per scene for a source view."""
     return f"globalParameters.{spec['param']}"
 
 
-def needs_y(spec):
+def needs_y(spec: dict) -> bool:
     return bool(spec.get("source")) and spec.get("values") is None and spec.get("bins") is None
 
 
-def merge(specs, discovered):
+def merge(specs: list[dict], discovered: list[dict] | None) -> list[dict]:
     """The views after the program changed: source views follow the program, form views stay.
 
     A source view keeps the values or bins it had under the same name. Source
@@ -94,7 +94,7 @@ def merge(specs, discovered):
     return out + [s for s in specs if not s.get("source")]
 
 
-def auto_y(detected):
+def auto_y(detected: dict) -> dict:
     """Values or bins for a view, from detect_values() on sampled scenes."""
     if detected.get("values"):
         return {"values": detected["values"]}
@@ -103,7 +103,7 @@ def auto_y(detected):
     raise ValueError("too many distinct values that aren't numbers; set the values by hand")
 
 
-def nice_bins(lo, hi, k=6):
+def nice_bins(lo: float, hi: float, k: int = 6) -> list[float]:
     """About k equal-width bins with round edges covering [lo, hi]."""
     if not hi > lo:
         base = math.floor(lo)

@@ -19,12 +19,15 @@ with the program's own names.
 
 import ast
 import re
+from collections.abc import Callable
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from . import estimate, jeffrey
 from .sampling import SampleSet
-from .view import HELPERS, free_names
+from .session import Session
+from .view import HELPERS, View, free_names
 
 PREFIX = "__dmp_"
 
@@ -33,7 +36,7 @@ class PatchError(ValueError):
     pass
 
 
-def session_patch(session, nu=None):
+def session_patch(session: Session, nu: ArrayLike | None = None) -> dict:
     """P′ for the session's current view and nu, or for a trial nu that isn't committed.
 
     Returns {"view", "source", "block", "first_line", "nu", "M", "predicted_iters"}:
@@ -76,12 +79,21 @@ def session_patch(session, nu=None):
         }
 
 
-def append_block(source, block):
+def append_block(source: str, block: str) -> tuple[str, int]:
     head = source.rstrip("\n") + "\n\n"
     return head + block + "\n", head.count("\n") + 1
 
 
-def patch_block(view, *, nu, p_hat, w, a, M, n):
+def patch_block(
+    view: View,
+    *,
+    nu: np.ndarray,
+    p_hat: np.ndarray,
+    w: np.ndarray,
+    a: np.ndarray,
+    M: float,
+    n: int,
+) -> str:
     """The lines appended to P for the Jeffrey update on `view`."""
     spec = view.spec
     labels = view.labels
@@ -148,7 +160,7 @@ def patch_block(view, *, nu, p_hat, w, a, M, n):
     return "\n".join(lines)
 
 
-def _condition(view, i, call):
+def _condition(view: View, i: int, call: str) -> str:
     if view.values is not None:
         return f"{call} == {view.values[i]!r}"
     e = view.bins
@@ -160,7 +172,7 @@ def _condition(view, i, call):
     return f"{_num(e[i - 1])} <= {call} < {_num(e[i])}"
 
 
-def _is_simple(expr):
+def _is_simple(expr: str) -> bool:
     """Whether a Scenic expression can go in a comparison without parentheses."""
     try:
         node = ast.parse(expr, mode="eval").body
@@ -169,29 +181,29 @@ def _is_simple(expr):
     return isinstance(node, (ast.Call, ast.Name, ast.Attribute, ast.Subscript))
 
 
-def _num(x):
+def _num(x: float) -> str:
     x = float(x)
     return str(int(x)) if x.is_integer() else repr(x)
 
 
-def _identifier(name):
+def _identifier(name: str) -> str:
     ident = re.sub(r"\W", "_", name)
     return ident if ident and not ident[0].isdigit() else "_" + ident
 
 
 class _Rename(ast.NodeTransformer):
-    def __init__(self, names):
+    def __init__(self, names: set[str]):
         self.names = names
-        self.used = set()
+        self.used: set[str] = set()
 
-    def visit_Name(self, node):
+    def visit_Name(self, node: ast.Name) -> ast.Name:
         if isinstance(node.ctx, ast.Load) and node.id in self.names:
             self.used.add(node.id)
             return ast.copy_location(ast.Name(PREFIX + node.id, node.ctx), node)
         return node
 
 
-def _scenic_unparse(tree):
+def _scenic_unparse(tree: ast.AST) -> str:
     """ast.unparse, with the parentheses that Scenic needs and Python doesn't.
 
     Scenic's grammar takes no conditional right after `else`, so Python's
@@ -209,9 +221,9 @@ def _scenic_unparse(tree):
 
 class _HoldElse(ast.NodeTransformer):
     def __init__(self):
-        self.held = []
+        self.held: list[tuple[str, ast.expr]] = []  # (placeholder name, held-out node)
 
-    def visit_IfExp(self, node):
+    def visit_IfExp(self, node: ast.IfExp) -> ast.IfExp:
         self.generic_visit(node)
         if isinstance(node.orelse, ast.IfExp):
             name = f"{PREFIX}else_{len(self.held)}"
@@ -223,7 +235,15 @@ class _HoldElse(ast.NodeTransformer):
 # --- checking P′ ---------------------------------------------------------------
 
 
-def validate(session, n, *, seed=None, max_iterations=2000, on_progress=None, should_stop=None):
+def validate(
+    session: Session,
+    n: int,
+    *,
+    seed: int | None = None,
+    max_iterations: int = 2000,
+    on_progress: Callable[[dict], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+) -> tuple[dict, SampleSet]:
     """Sample P′ and compare f#μ̂_{P′} with ν.
 
     Only the values that P's samples have are checked. P′ leaves the others
@@ -249,7 +269,7 @@ def validate(session, n, *, seed=None, max_iterations=2000, on_progress=None, sh
     nu = np.array(patch["nu"])
     result = None
 
-    def summarize():
+    def summarize() -> dict:
         rows = samples.rows(view.args)
         y_idx = view.classify(rows)
         k = len(y_idx)
@@ -282,7 +302,7 @@ def validate(session, n, *, seed=None, max_iterations=2000, on_progress=None, sh
             "y_idx": y_idx,
         }
 
-    def on_chunk(_done):
+    def on_chunk(_done: int) -> None:
         nonlocal result
         result = summarize()
         if on_progress is not None:

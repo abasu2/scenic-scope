@@ -9,6 +9,9 @@ import ast
 import builtins
 import keyword
 import math
+from collections.abc import Callable, Iterable, Sequence
+from types import CodeType
+from typing import Any
 
 import numpy as np
 
@@ -16,7 +19,7 @@ import numpy as np
 class ViewError(ValueError):
     """A view spec is malformed, or its function failed on a sampled scene."""
 
-    def __init__(self, message, field=None):
+    def __init__(self, message: str, field: str | None = None):
         super().__init__(message)
         self.field = field
 
@@ -57,7 +60,15 @@ class View:
       bins [e_i, e_{i+1}) plus the overflow bins "< e_0" and ">= e_K".
     """
 
-    def __init__(self, name, args, fn, *, values=None, bins=None):
+    def __init__(
+        self,
+        name: str,
+        args: str | Sequence[str],
+        fn: Callable[..., Any],
+        *,
+        values: Sequence | None = None,
+        bins: Sequence[float] | None = None,
+    ):
         if (values is None) == (bins is None):
             raise ValueError("give exactly one of values= or bins=")
         if isinstance(args, str):
@@ -67,7 +78,9 @@ class View:
         self.name = name
         self.args = tuple(args)
         self.fn = fn
-        self.spec = None
+        self.spec: dict | None = None
+        self.values: list | None
+        self.bins: np.ndarray | None
         if values is not None:
             values = list(values)
             if not values:
@@ -87,7 +100,7 @@ class View:
             self.bins = bins
 
     @classmethod
-    def from_spec(cls, spec):
+    def from_spec(cls, spec: dict) -> "View":
         """Build a view from a JSON-able spec.
 
         spec = {"name": str, "bindings": [{"name": str, "expr": str}, ...],
@@ -119,7 +132,7 @@ class View:
         return view
 
     @property
-    def labels(self):
+    def labels(self) -> list[str]:
         if self.values is not None:
             return [str(v) for v in self.values]
         e = [f"{x:g}" for x in self.bins]
@@ -127,10 +140,10 @@ class View:
         return [f"< {e[0]}", *inner, f"≥ {e[-1]}"]
 
     @property
-    def K(self):
+    def K(self) -> int:
         return len(self.labels)
 
-    def apply(self, rows, start=0):
+    def apply(self, rows: Iterable[tuple], start: int = 0) -> list:
         """fn(*row) for each row, with failures reported against the view.
 
         start is the index of the first row's scene, for error messages.
@@ -147,7 +160,7 @@ class View:
                 ) from exc
         return out
 
-    def classify(self, rows, start=0):
+    def classify(self, rows: Iterable[tuple], start: int = 0) -> np.ndarray:
         """Map each row of argument values to the index of fn(*row) in Y."""
         results = self.apply(rows, start)
         if self.values is not None:
@@ -178,12 +191,12 @@ class View:
         # Number of edges <= v: 0 for v < e_0, K+1 for v >= e_K.
         return np.searchsorted(self.bins, vals, side="right")
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         y = f"values={self.values!r}" if self.values is not None else f"bins={self.bins.tolist()!r}"
         return f"View({self.name!r}, args={list(self.args)!r}, {y})"
 
 
-def deg(x):
+def deg(x: float) -> float:
     """Degrees to radians, for comparing against Scenic angles."""
     return math.radians(x)
 
@@ -191,7 +204,7 @@ def deg(x):
 # --- spec helpers -------------------------------------------------------------
 
 
-def normalize_spec(spec):
+def normalize_spec(spec: dict) -> dict:
     """A clean copy of a spec with only the known keys."""
     if spec.get("source"):
         out = {
@@ -217,7 +230,7 @@ def normalize_spec(spec):
     return out
 
 
-def spec_function(spec):
+def spec_function(spec: dict) -> tuple[list[str], Callable[..., Any], list[str]]:
     """(argument expressions, fn, binding names) for a spec.
 
     A form view's arguments are its bindings and fn evaluates its expression. A
@@ -235,7 +248,7 @@ def spec_function(spec):
     return args, _evaluator(code, names), names
 
 
-def spec_args(spec):
+def spec_args(spec: dict) -> list[str]:
     """The argument expressions a spec needs recorded per scene."""
     if spec.get("source"):
         from .source_views import record_arg
@@ -264,7 +277,7 @@ def parse_value(text):
     return v
 
 
-def compile_expr(spec):
+def compile_expr(spec: dict) -> tuple[list[str], CodeType]:
     """Check a spec's bindings and expression; return (binding names, code)."""
     bindings = spec.get("bindings") or []
     if not bindings:
@@ -301,7 +314,7 @@ def compile_expr(spec):
     return names, compile(tree, "<view>", "eval")
 
 
-def free_names(tree):
+def free_names(tree: ast.AST) -> set[str]:
     """Names an expression reads that it doesn't bind itself (lambda args, comprehensions)."""
     loads, bound = set(), set()
     for node in ast.walk(tree):
@@ -312,7 +325,7 @@ def free_names(tree):
     return loads - bound
 
 
-def _evaluator(code, names):
+def _evaluator(code: CodeType, names: list[str]) -> Callable[..., Any]:
     # Bindings go in the globals so comprehensions and lambdas can see them.
     def fn(*vals):
         return eval(code, {**_GLOBALS, **dict(zip(names, vals))})
@@ -320,7 +333,7 @@ def _evaluator(code, names):
     return fn
 
 
-def detect_values(spec, rows, limit=40):
+def detect_values(spec: dict, rows: list[tuple], limit: int = 40) -> dict:
     """Distinct results of a spec's expression over sampled rows.
 
     Returns {"values": [...]} with values as text (sorted) when there are at most
@@ -351,6 +364,6 @@ def detect_values(spec, rows, limit=40):
     return {"numeric": True, "min": float(nums.min()), "max": float(nums.max())}
 
 
-def _short(row, width=80):
+def _short(row: tuple, width: int = 80) -> str:
     text = ", ".join(repr(v) for v in row)
     return text if len(text) <= width else text[: width - 1] + "…"

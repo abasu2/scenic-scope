@@ -1,11 +1,15 @@
 """A session: one program, the view f whose nu is being edited, and preview views g."""
 
 import threading
+from collections.abc import Callable, Iterable
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from . import estimate, jeffrey
+from .program import Program
 from .sampling import SampleSet
+from .view import View
 
 
 class Session:
@@ -25,37 +29,52 @@ class Session:
     (under the lock) after every change.
     """
 
-    def __init__(self, program, view, also=(), *, seed=0):
+    # The estimates, set by _refresh() once there are samples.
+    labels: list[str]
+    y_idx: np.ndarray  # per-scene index of f's value
+    counts: np.ndarray
+    p_hat: np.ndarray  # f#mu_hat
+    ci: tuple[np.ndarray, np.ndarray]  # Wilson interval (lo, hi) per value
+    supported: np.ndarray  # bool per value: does any sample have it?
+    blocked: list[str]  # labels where nu has mass but there are no samples
+    w: np.ndarray | None
+    a: np.ndarray | None
+    M: float | None
+    acceptance: float | None
+
+    def __init__(self, program: Program, view: View, also: Iterable[View] = (), *, seed: int = 0):
         self.program = program
         self.seed = seed
-        self.samples = None
+        self.samples: SampleSet | None = None
         self.lock = threading.RLock()
-        self.listeners = []
+        self.listeners: list[Callable[[Session], None]] = []
         self._view = view
         self._also = _also_map(also)
-        self._nus = {}  # view name -> (labels, edited nu); a view not here follows f#mu_hat
-        self._cls = {}  # id(view) -> (view, samples, y_idx), so new scenes are classified once
-        self.preview_name = None
+        # view name -> (labels, edited nu); a view not here follows f#mu_hat
+        self._nus: dict[str, tuple[tuple[str, ...], np.ndarray]] = {}
+        # id(view) -> (view, samples, y_idx), so new scenes are classified once
+        self._cls: dict[int, tuple[View, SampleSet, np.ndarray]] = {}
+        self.preview_name: str | None = None
         self._fix_preview_name()
 
     # --- configuration -----------------------------------------------------
 
     @property
-    def view(self):
+    def view(self) -> View:
         return self._view
 
     @property
-    def also(self):
+    def also(self) -> list[View]:
         return list(self._also.values())
 
-    def set_view(self, view):
+    def set_view(self, view: View) -> None:
         """Switch the edited view. Resamples only if it needs new arguments."""
         self._configure(view=view)
 
-    def set_also(self, views):
+    def set_also(self, views: Iterable[View]) -> None:
         self._configure(also=views)
 
-    def needs_resample(self, view=None, also=None):
+    def needs_resample(self, view: View | None = None, also: Iterable[View] | None = None) -> bool:
         """Whether these views need argument expressions the cached scenes lack."""
         if self.samples is None:
             return True
@@ -63,7 +82,7 @@ class Session:
         also_map = self._also if also is None else _also_map(also)
         return not self.samples.has(_arg_exprs(view, also_map))
 
-    def _configure(self, view=None, also=None):
+    def _configure(self, view: View | None = None, also: Iterable[View] | None = None) -> None:
         new_view = view or self._view
         new_also = self._also if also is None else _also_map(also)
         if self.samples is None:
@@ -86,14 +105,14 @@ class Session:
             print(f"New view arguments: recompiling and resampling {n} scenes.")
             self.sample(n, view=new_view, also=list(new_also.values()))
 
-    def set_preview(self, name):
+    def set_preview(self, name: str | None) -> None:
         with self.lock:
             if name is not None and name not in self._also:
                 raise KeyError(name)
             self.preview_name = name
             self._push()
 
-    def _fix_preview_name(self):
+    def _fix_preview_name(self) -> None:
         if self.preview_name not in self._also:
             self.preview_name = next(iter(self._also), None)
 
@@ -101,16 +120,16 @@ class Session:
 
     def sample(
         self,
-        n,
-        max_iterations=2000,
+        n: int,
+        max_iterations: int = 2000,
         *,
-        program=None,
-        view=None,
-        also=None,
-        seed=None,
-        on_progress=None,
-        should_stop=None,
-    ):
+        program: Program | None = None,
+        view: View | None = None,
+        also: Iterable[View] | None = None,
+        seed: int | None = None,
+        on_progress: Callable[[int], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> "Session":
         """Compile the program with the views' arguments and draw n fresh scenes.
 
         program, view, also and seed replace the session's own once the first
@@ -124,7 +143,7 @@ class Session:
         new = SampleSet(compiled, seed)
         swapped = False
 
-        def on_chunk(done):
+        def on_chunk(done: int) -> None:
             nonlocal swapped
             with self.lock:
                 if not swapped:
@@ -147,11 +166,18 @@ class Session:
         new.extend(n, max_iterations, on_chunk=on_chunk, should_stop=should_stop)
         return self
 
-    def sample_more(self, n, max_iterations=2000, *, on_progress=None, should_stop=None):
+    def sample_more(
+        self,
+        n: int,
+        max_iterations: int = 2000,
+        *,
+        on_progress: Callable[[int], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> "Session":
         if self.samples is None:
             return self.sample(n, max_iterations, on_progress=on_progress, should_stop=should_stop)
 
-        def on_chunk(done):
+        def on_chunk(done: int) -> None:
             with self.lock:
                 self._refresh()
             if on_progress is not None:
@@ -162,15 +188,15 @@ class Session:
         )
         return self
 
-    def _snapshot(self):
+    def _snapshot(self) -> tuple:
         return (self.program, self._view, self._also, self.samples, self.seed, self.preview_name)
 
-    def _restore(self, old):
+    def _restore(self, old: tuple) -> None:
         self.program, self._view, self._also, self.samples, self.seed, self.preview_name = old
         self._cls.clear()
 
     @property
-    def n(self):
+    def n(self) -> int:
         """The number of scenes behind the current estimates."""
         if self.samples is None:
             return 0
@@ -178,13 +204,13 @@ class Session:
         return self.samples.n if y_idx is None else len(y_idx)
 
     @property
-    def mean_iterations(self):
+    def mean_iterations(self) -> float:
         """P's own mean rejection-sampling iterations per accepted scene."""
         return float(np.mean(self.samples.iterations[: self.n]))
 
     # --- estimates ---------------------------------------------------------
 
-    def _classify(self, view):
+    def _classify(self, view: View) -> np.ndarray:
         cached = self._cls.get(id(view))
         if cached is not None and cached[0] is view and cached[1] is self.samples:
             old = cached[2]
@@ -199,7 +225,7 @@ class Session:
         self._cls[id(view)] = (view, self.samples, idx)
         return idx
 
-    def _refresh(self):
+    def _refresh(self) -> None:
         """Recompute every estimate from the samples. Commits nothing if a view fails."""
         view = self._view
         y_idx = self._classify(view)
@@ -228,7 +254,7 @@ class Session:
             del self._nus[view.name]
         self._update()
 
-    def _update(self):
+    def _update(self) -> None:
         nu = self.nu
         unsupported_mass = (nu > 0) & ~self.supported
         self.blocked = [self.labels[i] for i in np.flatnonzero(unsupported_mass)]
@@ -241,7 +267,7 @@ class Session:
         self._push()
 
     @property
-    def nu(self):
+    def nu(self) -> np.ndarray | None:
         stored = self._nus.get(self._view.name)
         if stored is not None:
             return stored[1]
@@ -249,15 +275,15 @@ class Session:
         return None if p_hat is None else p_hat.copy()
 
     @property
-    def nu_edited(self):
+    def nu_edited(self) -> bool:
         return self._view.name in self._nus
 
     @property
-    def projected_iterations(self):
+    def projected_iterations(self) -> float | None:
         """Expected iterations per scene of the patched program: P's iterations times M."""
         return None if self.M is None else self.mean_iterations * self.M
 
-    def preview(self, name=None):
+    def preview(self, name: str | None = None) -> dict | None:
         """g#mu_hat and g#mu_hat' for preview view g, with the effective sample size."""
         with self.lock:
             name = name or self.preview_name
@@ -273,7 +299,7 @@ class Session:
                 n_eff = jeffrey.n_eff(sample_weights)
             return {"name": name, "labels": g.labels, "before": before, "after": after, "n_eff": n_eff}
 
-    def view_index(self, name):
+    def view_index(self, name: str) -> np.ndarray:
         """Per-scene value indices of the edited view f or a preview view g."""
         with self.lock:
             if name == self._view.name:
@@ -282,7 +308,7 @@ class Session:
 
     # --- editing nu --------------------------------------------------------
 
-    def set_nu(self, nu):
+    def set_nu(self, nu: ArrayLike | dict[str, float]) -> None:
         """Set nu from a sequence over the view's labels or a {label: prob} dict.
 
         Values are normalized. Mass on a value with no samples is refused.
@@ -307,28 +333,28 @@ class Session:
             self._nus[self._view.name] = (tuple(self.labels), nu / nu.sum())
             self._update()
 
-    def drag(self, label, t):
+    def drag(self, label: str, t: float) -> None:
         """Set nu(label) = t, rescaling the other values proportionally."""
         with self.lock:
             self.set_nu(jeffrey.rescale(self.nu, self.labels.index(str(label)), t, self.supported))
 
-    def reset_nu(self):
+    def reset_nu(self) -> None:
         """Make nu follow f#mu_hat again: the identity patch."""
         with self.lock:
             self._nus.pop(self._view.name, None)
             self._update()
 
-    def uniform_nu(self):
+    def uniform_nu(self) -> None:
         with self.lock:
             self.set_nu(jeffrey.uniform(self.supported))
 
-    def preset_nu(self, view_name, by_label):
+    def preset_nu(self, view_name: str, by_label: dict[str, float]) -> None:
         """Store nu for a view by label, to apply once its estimates match those labels."""
         with self.lock:
             labels = tuple(str(k) for k in by_label)
             self._nus[view_name] = (labels, np.array([float(v) for v in by_label.values()]))
 
-    def nus_by_label(self):
+    def nus_by_label(self) -> dict[str, dict[str, float]]:
         """Every edited nu as {view name: {label: prob}}."""
         with self.lock:
             return {
@@ -338,7 +364,7 @@ class Session:
 
     # --- display -----------------------------------------------------------
 
-    def summary(self):
+    def summary(self) -> str:
         """A plain-text table of f#mu_hat, nu, w and a."""
         with self.lock:
             lines = [
@@ -365,7 +391,7 @@ class Session:
                 lines.append(row)
             return "\n".join(lines)
 
-    def state(self):
+    def state(self) -> dict:
         """Everything a front end needs to draw f#mu_hat, nu and the previews, as plain JSON."""
         with self.lock:
             if self.samples is None or getattr(self, "y_idx", None) is None:
@@ -400,12 +426,12 @@ class Session:
                 "preview_name": self.preview_name,
             }
 
-    def _push(self):
+    def _push(self) -> None:
         for listener in list(self.listeners):
             listener(self)
 
 
-def _also_map(views):
+def _also_map(views: Iterable[View]) -> dict[str, View]:
     out = {}
     for g in views:
         if g.name in out:
@@ -414,16 +440,16 @@ def _also_map(views):
     return out
 
 
-def _arg_exprs(view, also_map):
+def _arg_exprs(view: View, also_map: dict[str, View]) -> list[str]:
     exprs = list(view.args)
     for g in also_map.values():
         exprs.extend(g.args)
     return list(dict.fromkeys(exprs))
 
 
-def _floats(xs):
+def _floats(xs: Iterable[float] | None) -> list[float] | None:
     return None if xs is None else [float(x) for x in xs]
 
 
-def _float(x):
+def _float(x: float | None) -> float | None:
     return None if x is None else float(x)

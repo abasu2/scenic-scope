@@ -2,16 +2,20 @@
 
 import random
 import time
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import nullcontext
 
 import numpy as np
+from scenic.core.scenarios import Scene
+
+from .program import Compiled
 
 
-def _get_rng_state():
+def _get_rng_state() -> tuple:
     return random.getstate(), np.random.get_state()
 
 
-def _set_rng_state(state):
+def _set_rng_state(state: tuple) -> None:
     random.setstate(state[0])
     np.random.set_state(state[1])
 
@@ -25,12 +29,12 @@ class SampleSet:
     what else uses those generators in between, or where a run was stopped.
     """
 
-    def __init__(self, compiled, seed=0):
+    def __init__(self, compiled: Compiled, seed: int = 0):
         self.compiled = compiled
         self.seed = seed
-        self.scenes = []
-        self.iterations = []
-        self.columns = {expr: [] for expr in compiled.param_names}
+        self.scenes: list[Scene] = []
+        self.iterations: list[int] = []  # rejection-sampling iterations per scene
+        self.columns: dict[str, list] = {expr: [] for expr in compiled.param_names}
         saved = _get_rng_state()
         try:
             random.seed(seed)
@@ -40,19 +44,19 @@ class SampleSet:
             _set_rng_state(saved)
 
     @property
-    def n(self):
+    def n(self) -> int:
         return len(self.scenes)
 
     def extend(
         self,
-        n,
-        max_iterations=2000,
+        n: int,
+        max_iterations: int = 2000,
         *,
-        on_chunk=None,
-        should_stop=None,
+        on_chunk: Callable[[int], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
         lock=None,
-        chunk_seconds=0.25,
-    ):
+        chunk_seconds: float = 0.25,
+    ) -> "SampleSet":
         """Draw up to n more scenes. max_iterations bounds the rejection loop per scene.
 
         Scenes are drawn in chunks of about chunk_seconds. Each chunk is appended
@@ -75,7 +79,13 @@ class SampleSet:
                 break
         return self
 
-    def _draw(self, n, max_iterations, should_stop, chunk_seconds):
+    def _draw(
+        self,
+        n: int,
+        max_iterations: int,
+        should_stop: Callable[[], bool] | None,
+        chunk_seconds: float,
+    ) -> tuple[list[tuple[Scene, int]], Exception | None]:
         """Up to n scenes or chunk_seconds of sampling; returns (scenes, exception)."""
         buf = []
         exc = None
@@ -99,16 +109,16 @@ class SampleSet:
             _set_rng_state(saved)
         return buf, exc
 
-    def _append(self, buf):
+    def _append(self, buf: list[tuple[Scene, int]]) -> None:
         for scene, iterations in buf:
             self.scenes.append(scene)
             self.iterations.append(iterations)
             for expr, name in self.compiled.param_names.items():
                 self.columns[expr].append(scene.params[name])
 
-    def has(self, args):
+    def has(self, args: Iterable[str]) -> bool:
         return all(a in self.columns for a in args)
 
-    def rows(self, args, start=0):
+    def rows(self, args: Sequence[str], start: int = 0) -> list[tuple]:
         """Per-scene tuples of the sampled values of the given argument expressions."""
         return list(zip(*(self.columns[a][start:] for a in args)))

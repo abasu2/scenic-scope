@@ -5,9 +5,10 @@ and knows nothing about Scenic.
 """
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 
-def weights(nu, p_hat):
+def weights(nu: ArrayLike, p_hat: ArrayLike) -> np.ndarray:
     """Jeffrey weights w(y) = nu(y) / p_hat(y) on supported y, 1 elsewhere.
 
     A value with no samples may still have (f#mu)(y) > 0, so it gets weight 1:
@@ -27,27 +28,27 @@ def weights(nu, p_hat):
     return w
 
 
-def acceptance_probs(w):
+def acceptance_probs(w: ArrayLike) -> tuple[np.ndarray, float]:
     """Per-value acceptance probabilities a(y) = w(y) / M, and M = max w."""
     w = np.asarray(w, dtype=float)
     M = w.max()
     return w / M, M
 
 
-def reweighted_hist(g_idx, sample_weights, K):
+def reweighted_hist(g_idx: ArrayLike, sample_weights: ArrayLike, K: int) -> np.ndarray:
     """Distribution of a second view g under the reweighted samples."""
     sample_weights = np.asarray(sample_weights, dtype=float)
     hist = np.bincount(np.asarray(g_idx, dtype=int), weights=sample_weights, minlength=K)
     return hist / sample_weights.sum()
 
 
-def n_eff(sample_weights):
+def n_eff(sample_weights: ArrayLike) -> float:
     """Kish effective sample size (sum w)^2 / sum w^2."""
     sample_weights = np.asarray(sample_weights, dtype=float)
     return sample_weights.sum() ** 2 / (sample_weights**2).sum()
 
 
-def rescale(nu, y, t, supported):
+def rescale(nu: ArrayLike, y: int, t: float, supported: ArrayLike) -> np.ndarray:
     """Set nu(y) = t and rescale the other supported values proportionally.
 
     This is Jeffrey's rule on the partition {y, not y}: the other values keep
@@ -74,7 +75,7 @@ def rescale(nu, y, t, supported):
     return out
 
 
-def uniform(supported):
+def uniform(supported: ArrayLike) -> np.ndarray:
     """The uniform distribution over the supported view values."""
     supported = np.asarray(supported, dtype=bool)
     return supported / supported.sum()

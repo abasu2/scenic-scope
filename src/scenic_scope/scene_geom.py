@@ -8,12 +8,13 @@ import math
 
 import shapely
 import shapely.geometry
+from scenic.core.scenarios import Scene
 
 # Map layers drawn under the objects, bottom to top.
 MAP_LAYERS = ["roadRegion", "intersectionRegion", "shoulderRegion", "sidewalkRegion", "crossingRegion"]
 
 
-def scene_json(scene):
+def scene_json(scene: Scene) -> dict:
     """Each object's class, pose, size and footprint polygon, plus the ego flag."""
     objects = []
     for obj in scene.objects:
@@ -33,7 +34,9 @@ def scene_json(scene):
     return {"objects": objects}
 
 
-def _footprint(obj, x, y, heading, width, length):
+def _footprint(
+    obj, x: float, y: float, heading: float, width: float, length: float
+) -> list[list[float]]:
     try:
         poly = obj._boundingPolygon
         if poly.geom_type != "Polygon":
@@ -52,7 +55,7 @@ def _footprint(obj, x, y, heading, width, length):
     return out
 
 
-def map_json(workspace, tolerance=0.25):
+def map_json(workspace, tolerance: float = 0.25) -> dict | None:
     """Road-network polygons of a driving workspace, or None for other workspaces.
 
     Returns {"layers": {name: [polygon, ...]}, "bounds": [minx, miny, maxx, maxy]},
@@ -79,7 +82,7 @@ def map_json(workspace, tolerance=0.25):
     return {"layers": layers, "bounds": [round(v, 2) for v in bounds]}
 
 
-def _polygons(geom):
+def _polygons(geom: shapely.Geometry) -> list[list[list[float]]]:
     if geom.geom_type == "Polygon":
         polys = [geom]
     elif hasattr(geom, "geoms"):
@@ -89,7 +92,7 @@ def _polygons(geom):
     return [[_ring(p.exterior), *(_ring(r) for r in p.interiors)] for p in polys if not p.is_empty]
 
 
-def _ring(ring):
+def _ring(ring: shapely.LinearRing) -> list[float]:
     out = []
     for x, y, *_ in ring.coords:
         out.append(round(x, 2))

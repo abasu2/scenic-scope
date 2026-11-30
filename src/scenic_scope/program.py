@@ -7,9 +7,11 @@ functions run in Python on the sampled values.
 """
 
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 import scenic
+from scenic.core.scenarios import Scenario
 
 PARAM_PREFIX = "__dmp_arg_"
 _MODULAR = re.compile(r"^scenario\s+\w+", re.MULTILINE)
@@ -22,7 +24,7 @@ class ProgramError(Exception):
 class Compiled:
     """A compiled scenario plus the param name holding each argument expression."""
 
-    def __init__(self, scenario, param_names):
+    def __init__(self, scenario: Scenario, param_names: dict[str, str]):
         self.scenario = scenario
         self.param_names = param_names
 
@@ -35,7 +37,15 @@ class Program:
     (e.g. model=) go to scenic.scenarioFromString.
     """
 
-    def __init__(self, source, path=None, *, mode2D=False, params=None, **compile_options):
+    def __init__(
+        self,
+        source: str,
+        path: str | Path | None = None,
+        *,
+        mode2D: bool = False,
+        params: dict | None = None,
+        **compile_options,
+    ):
         if _MODULAR.search(source):
             raise ProgramError(
                 "modular scenarios (`scenario ...:`) aren't supported yet; "
@@ -48,21 +58,21 @@ class Program:
         self.compile_options = compile_options
 
     @classmethod
-    def from_file(cls, path, **kwargs):
+    def from_file(cls, path: str | Path, **kwargs) -> "Program":
         return cls(Path(path).read_text(), path, **kwargs)
 
-    def with_source(self, source):
+    def with_source(self, source: str) -> "Program":
         """The same program settings with different source (e.g. the patched P′)."""
         return Program(
             source, self.path, mode2D=self.mode2D, params=self.params, **self.compile_options
         )
 
-    def injected_source(self, arg_exprs):
+    def injected_source(self, arg_exprs: Iterable[str]) -> str:
         """The program source with a `param` line appended per argument expression."""
         source, _, _ = self._inject(arg_exprs)
         return source
 
-    def compile(self, arg_exprs):
+    def compile(self, arg_exprs: Iterable[str]) -> Compiled:
         source, names, first_line = self._inject(arg_exprs)
         filename = str(self.path) if self.path else "<scenic_scope>"
         kwargs = dict(filename=filename, mode2D=self.mode2D, params=self.params, **self.compile_options)
@@ -82,7 +92,7 @@ class Program:
             raise ProgramError(f"view argument {expr!r} failed: {type(exc).__name__}: {exc}") from exc
         return Compiled(scenario, names)
 
-    def _syntax_error(self, filename):
+    def _syntax_error(self, filename: str) -> Exception | None:
         """P's own Scenic syntax error, if it has one."""
         from scenic.syntax.parser import parse_string
 
@@ -92,7 +102,7 @@ class Program:
             return exc
         return None
 
-    def _inject(self, arg_exprs):
+    def _inject(self, arg_exprs: Iterable[str]) -> tuple[str, dict[str, str], int]:
         exprs = list(dict.fromkeys(arg_exprs))
         for e in exprs:
             if "\n" in e:
@@ -104,7 +114,7 @@ class Program:
         return head + "".join(lines), names, first_line
 
 
-def _blame(exc, filename, first_line, exprs):
+def _blame(exc: Exception, filename: str, first_line: int, exprs: list[str]) -> str | None:
     """The argument expression on the injected line where exc was raised, if any."""
     if not exprs:
         return None
