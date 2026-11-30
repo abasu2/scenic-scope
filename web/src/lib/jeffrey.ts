@@ -29,6 +29,19 @@ export function rescale(nu: number[], y: number, t: number, supported: boolean[]
   return out;
 }
 
+/** Set nu[y] = t (clamped to [0, 1]) and leave every other value alone, so nu may no longer sum to 1. */
+export function setOne(nu: number[], y: number, t: number, supported: boolean[]): number[] {
+  const out = nu.slice();
+  if (supported[y]) out[y] = Math.min(1, Math.max(0, t));
+  return out;
+}
+
+/** nu scaled to sum to 1, or null if it sums to 0. */
+export function normalize(nu: number[]): number[] | null {
+  const total = nu.reduce((a, b) => a + b, 0);
+  return total > 0 ? nu.map((x) => x / total) : null;
+}
+
 /**
  * ŵ, â and M for nu, or null if nu puts mass on a value with no samples.
  * A value with no samples gets ŵ = 1, so the patch leaves its scenes alone.

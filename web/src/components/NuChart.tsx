@@ -1,6 +1,6 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { api } from "../api";
-import { readout, rescale, uniform } from "../lib/jeffrey";
+import { normalize, readout, rescale, setOne, uniform, type Readout } from "../lib/jeffrey";
 import { int, niceMax, pct, sig } from "../lib/format";
 import { texText } from "../lib/tex";
 import { attempt, setStore, useStore } from "../store";
@@ -32,9 +32,28 @@ async function commit(nu: number[]) {
   await attempt(() => api.setNu(normalized));
 }
 
+/** Start editing bars independently, from the current ν. */
+function lock(nu: number[]) {
+  setStore({ nuLocked: true, localNu: nu.slice() });
+}
+
+/** Stop editing bars independently, rescaling ν to sum to 1 and sending it. */
+function unlock() {
+  const { localNu } = useStore.getState();
+  setStore({ nuLocked: false });
+  if (localNu && normalize(localNu)) commit(localNu);
+  else setStore({ localNu: null });
+}
+
+/** Leave lock mode without keeping its edits. */
+function discardLocked() {
+  setStore({ nuLocked: false, localNu: null });
+}
+
 export function NuCard() {
   const est = useStore((s) => s.est);
   const localNu = useStore((s) => s.localNu);
+  const locked = useStore((s) => s.nuLocked);
   const job = useStore((s) => s.job);
   if (!est) {
     return (
@@ -54,29 +73,73 @@ export function NuCard() {
       </section>
     );
   }
-  const nu = localNu ?? est.nu;
-  const ro = readout(nu, est.p_hat, est.supported);
+  // While locked, the bars show raw values that may not sum to 1; everything derived from ν uses them normalized.
+  const raw = localNu ?? est.nu;
+  const nu = locked ? normalize(raw) : raw;
+  const ro = nu && readout(nu, est.p_hat, est.supported);
+  const sum = raw.reduce((a, b) => a + b, 0);
   return (
-    <section className="card">
+    <section className={`card${locked ? " nu-locked" : ""}`}>
       <div className="card-head">
         <h2>
           <M tex="\nu" /> for <code>{est.view}</code>
         </h2>
         <div className="buttons">
           <button
-            onClick={() => attempt(api.resetNu)}
+            onClick={() => {
+              discardLocked();
+              attempt(api.resetNu);
+            }}
             {...tip(
               <>
                 Make <M tex="\nu" /> follow <M tex="f_\#\hat\mu" /> again (no change to <M tex="P" />)
+                {locked && ", discarding locked edits"}
               </>,
             )}
           >
             Reset <M tex="\nu = f_\#\hat\mu" />
           </button>
-          <button onClick={() => commit(uniform(est.supported))}>Uniform</button>
+          <button
+            onClick={() =>
+              locked ? setStore({ localNu: uniform(est.supported) }) : commit(uniform(est.supported))
+            }
+          >
+            Uniform
+          </button>
+          {locked ? (
+            <>
+              <button onClick={discardLocked} {...tip("Unlock and throw away the edits made while locked")}>
+                Discard
+              </button>
+              <button
+                className="primary"
+                disabled={!(sum > 0)}
+                onClick={unlock}
+                {...tip(
+                  sum > 0 ? (
+                    <>
+                      Unlock, rescaling <M tex="\nu" /> to sum to 100%
+                    </>
+                  ) : (
+                    "Give at least one bar some probability first"
+                  ),
+                )}
+              >
+                Unlock
+              </button>
+            </>
+          ) : (
+            <button
+              onClick={() => lock(raw)}
+              {...tip("Edit each bar on its own, without rescaling the others; unlocking rescales them to sum to 100%")}
+            >
+              Lock bars
+            </button>
+          )}
         </div>
       </div>
-      <ReadoutLine est={est} ro={ro} nu={nu} />
+      {locked && <LockedStatus sum={sum} />}
+      <ReadoutLine est={est} ro={ro} nu={raw} />
       <div className="legend">
         <span className="swatch ghost" />
         <span>
@@ -87,16 +150,107 @@ export function NuCard() {
           <M tex="\nu" /> (drag)
         </span>
       </div>
-      <NuChart est={est} nu={nu} />
+      <NuChart est={est} nu={raw} ro={ro} locked={locked} />
+      {locked && <ProbInputs est={est} nu={raw} />}
       <p className="muted small">
-        Drag a bar to set <M tex="\nu" />; the others rescale proportionally. Double-click to type a value. Click a bar to see
-        its scenes.
+        {locked ? (
+          <>
+            Locked: drag a bar or type a probability to set it without changing the others. Unlock to rescale{" "}
+            <M tex="\nu" /> to sum to 100% and apply it. Click a bar to see its scenes.
+          </>
+        ) : (
+          <>
+            Drag a bar to set <M tex="\nu" />; the others rescale proportionally. Double-click to type a value. Click a bar to
+            see its scenes. Lock the bars to edit each one on its own.
+          </>
+        )}
       </p>
     </section>
   );
 }
 
-function ReadoutLine({ est, ro, nu }: { est: Estimates; ro: ReturnType<typeof readout>; nu: number[] }) {
+function LockedStatus({ sum }: { sum: number }) {
+  if (!(sum > 0)) {
+    return (
+      <div className="status bad">
+        Locked. All bars are at 0%; give at least one some probability before unlocking.
+      </div>
+    );
+  }
+  const off = Math.abs(sum - 1) > 5e-4;
+  return (
+    <div className="banner">
+      Locked. The bars sum to <b>{pct(sum)}</b>
+      {off ? <>; unlocking rescales them proportionally to 100%.</> : "."} The readout and previews use the rescaled{" "}
+      <M tex="\nu" />.
+    </div>
+  );
+}
+
+/** One number box per value, for typing probabilities while ν is locked. */
+function ProbInputs({ est, nu }: { est: Estimates; nu: number[] }) {
+  return (
+    <div className="prob-inputs">
+      {est.labels.map((label, k) => (
+        <label key={k} className={est.supported[k] ? "" : "muted"}>
+          <span className="prob-label" title={label}>
+            {label}
+          </span>
+          <ProbInput
+            value={nu[k]}
+            disabled={!est.supported[k]}
+            onChange={(p) => {
+              const cur = useStore.getState().localNu ?? nu;
+              setStore({ localNu: setOne(cur, k, p, est.supported) });
+            }}
+          />
+          %
+        </label>
+      ))}
+    </div>
+  );
+}
+
+/** A percentage box that keeps what is typed while focused and shows the stored value otherwise. */
+function ProbInput({ value, disabled, onChange }: { value: number; disabled: boolean; onChange: (p: number) => void }) {
+  const shown = (100 * value).toFixed(1);
+  const [text, setText] = useState(shown);
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!focused.current) setText(shown);
+  }, [shown]);
+  return (
+    <input
+      type="number"
+      className="num"
+      min={0}
+      max={100}
+      step={0.1}
+      value={text}
+      disabled={disabled}
+      onFocus={(e) => {
+        focused.current = true;
+        e.target.select();
+      }}
+      onBlur={() => {
+        focused.current = false;
+        setText(shown);
+      }}
+      onChange={(e) => {
+        setText(e.target.value);
+        const v = parseFloat(e.target.value);
+        if (Number.isFinite(v)) onChange(v / 100);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+      }}
+    />
+  );
+}
+
+function ReadoutLine({ est, ro, nu }: { est: Estimates; ro: Readout | null; nu: number[] }) {
+  // An all-zero ν (possible only while locked) is reported by LockedStatus.
+  if (!ro && !nu.some((x) => x > 0)) return null;
   if (!ro) {
     const bad = est.labels.filter((_, i) => nu[i] > 0 && !est.supported[i]);
     return (
@@ -138,7 +292,8 @@ function ReadoutLine({ est, ro, nu }: { est: Estimates; ro: ReturnType<typeof re
   );
 }
 
-function NuChart({ est, nu }: { est: Estimates; nu: number[] }) {
+/** ν's bars. While locked, nu need not sum to 1 and ro is the readout of nu rescaled to do so. */
+function NuChart({ est, nu, ro, locked }: { est: Estimates; nu: number[]; ro: Readout | null; locked: boolean }) {
   const selection = useStore((s) => s.selection);
   const svgRef = useRef<SVGSVGElement>(null);
   const drag = useRef<Drag | null>(null);
@@ -146,7 +301,6 @@ function NuChart({ est, nu }: { est: Estimates; nu: number[] }) {
   const [editor, setEditor] = useState<{ k: number; text: string } | null>(null);
   const hatchId = useId().replace(/:/g, "") + "hatch";
 
-  const ro = readout(nu, est.p_hat, est.supported);
   const K = est.labels.length;
   const rows = K <= 12;
   const H = PAD.t + PH + (rows ? 54 : 72);
@@ -185,7 +339,7 @@ function NuChart({ est, nu }: { est: Estimates; nu: number[] }) {
     if (!d.active && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 3) return;
     d.active = true;
     const t = ((base - toLocal(e).y) / PH) * d.ymax;
-    setStore({ localNu: rescale(d.base, d.k, t, est.supported) });
+    setStore({ localNu: (locked ? setOne : rescale)(d.base, d.k, t, est.supported) });
   };
 
   const onPointerUp = (e: React.PointerEvent) => {
@@ -195,7 +349,8 @@ function NuChart({ est, nu }: { est: Estimates; nu: number[] }) {
     const local = useStore.getState().localNu;
     if (d.active && local) {
       lastClick.current = null;
-      commit(local);
+      // While locked, edits stay local until unlocking.
+      if (!locked) commit(local);
       return;
     }
     if (e.type !== "pointerup") return;
@@ -216,7 +371,9 @@ function NuChart({ est, nu }: { est: Estimates; nu: number[] }) {
     if (!editor) return;
     const v = parseFloat(editor.text);
     setEditor(null);
-    if (Number.isFinite(v)) commit(rescale(nu, editor.k, v / 100, est.supported));
+    if (!Number.isFinite(v)) return;
+    if (locked) setStore({ localNu: setOne(nu, editor.k, v / 100, est.supported) });
+    else commit(rescale(nu, editor.k, v / 100, est.supported));
   };
 
   return (
@@ -244,6 +401,9 @@ function NuChart({ est, nu }: { est: Estimates; nu: number[] }) {
               </div>
               <div>
                 <M tex="\nu =" /> {pct(nu[k])}
+                {locked && ro && est.supported[k] && Math.abs(ro.w[k] * est.p_hat[k] - nu[k]) > 5e-4 && (
+                  <> ({pct(ro.w[k] * est.p_hat[k])} after rescaling)</>
+                )}
               </div>
               {ro && (
                 <div>

@@ -1,5 +1,5 @@
 import { api } from "../api";
-import { nEff, previewAfter, readout } from "../lib/jeffrey";
+import { nEff, normalize, previewAfter, readout } from "../lib/jeffrey";
 import { int, niceMax, pct } from "../lib/format";
 import { attempt, setStore, useStore } from "../store";
 import { PAD, W, XLabel, YAxis } from "./chart";
@@ -15,12 +15,13 @@ export function PreviewCard() {
   const selection = useStore((s) => s.selection);
   if (!est || est.previews.length === 0) return null;
   const preview = est.previews.find((p) => p.name === est.preview_name) ?? est.previews[0];
-  const nu = localNu ?? est.nu;
-  const ro = readout(nu, est.p_hat, est.supported);
+  // Locked edits need not sum to 1 until they are applied.
+  const nu = localNu ? normalize(localNu) : est.nu;
+  const ro = nu && readout(nu, est.p_hat, est.supported);
   const n = preview.counts.reduce((a, b) => a + b, 0);
   const before = preview.counts.map((c) => c / n);
   const after = ro ? previewAfter(preview.joint, ro.w) : null;
-  const neff = ro ? nEff(nu, est.p_hat, est.n) : null;
+  const neff = nu && ro ? nEff(nu, est.p_hat, est.n) : null;
 
   const K = preview.labels.length;
   const rotate = K > 12;

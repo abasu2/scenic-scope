@@ -26,8 +26,13 @@ interface Store {
   draft: Draft;
   draftDirty: boolean;
   viewErrors: ViewErrorItem[];
-  /** ν while a bar is dragged, before it is sent to the server. */
+  /**
+   * ν while a bar is dragged, or while ν is locked, before it is sent to the server.
+   * While locked it need not sum to 1; use shownNu() for the normalized ν.
+   */
   localNu: number[] | null;
+  /** While locked, each bar is edited on its own; unlocking rescales ν to sum to 1 and sends it. */
+  nuLocked: boolean;
   /** A view value picked by clicking a bar, which filters the scene gallery. */
   selection: Selection | null;
   notice: ErrorInfo | null;
@@ -49,6 +54,7 @@ export const useStore = create<Store>(() => ({
   draftDirty: false,
   viewErrors: [],
   localNu: null,
+  nuLocked: false,
   selection: null,
   notice: null,
   programError: null,
@@ -71,6 +77,12 @@ export function onMessage(msg: ServerMessage) {
     case "state": {
       const est = msg.state.n > 0 ? (msg.state as Estimates) : null;
       setStore({ est, dirty: msg.dirty, programId: msg.program_id });
+      // Drop locked edits made for a view or set of values that no longer exists.
+      if (s.nuLocked) {
+        const old = s.est;
+        const same = est && old && est.view === old.view && est.labels.join("\u0000") === old.labels.join("\u0000");
+        if (!same) setStore({ nuLocked: false, localNu: null });
+      }
       // Forget a selected bar whose view or value no longer exists.
       const sel = s.selection;
       if (sel) {

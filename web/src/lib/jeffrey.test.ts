@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import cases from "./jeffrey.fixture.json";
-import { nEff, previewAfter, readout, rescale } from "./jeffrey";
+import { nEff, normalize, previewAfter, readout, rescale, setOne } from "./jeffrey";
 
 // Cases come from the Python jeffrey module (scripts/jeffrey_fixture.py).
 const close = (a: number[], b: number[]) => a.forEach((x, i) => expect(x).toBeCloseTo(b[i], 10));
@@ -30,5 +30,20 @@ describe("jeffrey.ts agrees with jeffrey.py", () => {
 
   it("readout is null when ν has mass without samples", () => {
     expect(readout([0.5, 0.5], [1, 0], [true, false])).toBeNull();
+  });
+});
+
+describe("locked editing", () => {
+  it("setOne changes one value and clamps it", () => {
+    const supported = [true, true, false];
+    expect(setOne([0.5, 0.5, 0], 0, 0.2, supported)).toEqual([0.2, 0.5, 0]);
+    expect(setOne([0.5, 0.5, 0], 1, 1.7, supported)).toEqual([0.5, 1, 0]);
+    expect(setOne([0.5, 0.5, 0], 0, -1, supported)).toEqual([0, 0.5, 0]);
+    expect(setOne([0.5, 0.5, 0], 2, 0.3, supported)).toEqual([0.5, 0.5, 0]);
+  });
+
+  it("normalize rescales proportionally, and refuses an all-zero ν", () => {
+    close(normalize([0.2, 0.6, 0])!, [0.25, 0.75, 0]);
+    expect(normalize([0, 0])).toBeNull();
   });
 });

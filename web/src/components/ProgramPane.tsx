@@ -8,6 +8,7 @@ import { basicSetup } from "codemirror";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { basename, sig } from "../lib/format";
+import { normalize } from "../lib/jeffrey";
 import { useStore } from "../store";
 import type { Patch } from "../types";
 import { M, MathText } from "./Math";
@@ -130,6 +131,7 @@ function ProgramEditor() {
 function PatchView() {
   const est = useStore((s) => s.est);
   const localNu = useStore((s) => s.localNu);
+  const locked = useStore((s) => s.nuLocked);
   const path = useStore((s) => s.workspace?.program.path);
   const [patch, setPatch] = useState<Patch | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -147,7 +149,15 @@ function PatchView() {
     const t = setTimeout(
       async () => {
         try {
-          const p = localNu ? await api.previewPatch(localNu) : await api.patch();
+          let p: Patch;
+          if (localNu) {
+            // Locked edits need not sum to 1 until they are applied.
+            const nu = normalize(localNu);
+            if (!nu) throw new Error("ν is 0 everywhere; give at least one value some probability.");
+            p = await api.previewPatch(nu);
+          } else {
+            p = await api.patch();
+          }
           if (!cancelled) {
             setPatch(p);
             setError(null);
@@ -219,7 +229,7 @@ function PatchView() {
           <span>
             Jeffrey patch for <code>{patch.view}</code>: <M tex="M =" /> {sig(patch.M)}, <M tex="P' \approx" />{" "}
             {sig(patch.predicted_iters)}{" "}
-            iterations/scene{localNu ? " (dragging)" : ""}
+            iterations/scene{localNu ? (locked ? " (locked, rescaled to 100%)" : " (dragging)") : ""}
           </span>
         ) : (
           <span className="muted">{error ? <MathText text={error} /> : "…"}</span>

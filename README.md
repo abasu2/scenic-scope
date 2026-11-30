@@ -61,7 +61,8 @@ Your program appears in the editor on the left. From there:
 1. **Define a view**: a function of the scene whose distribution you want to change (see
    [defining views](#defining-views)).
 2. **Click Sample.** scenic-scope samples scenes from your program and plots the distribution of your view.
-3. **Drag the bars** to the distribution you want.
+3. **Drag the bars** to the distribution you want. Dragging one bar rescales the others proportionally; click **Lock bars** to drag or type each
+   probability on its own instead, then **Unlock** to rescale them to sum to 100%.
 4. **Open the P′ tab.** It shows your program edited so that the view has your distribution. **Copy** or **Download** gives you
    the patched program, and **Check P′** samples it to confirm the result.
 
