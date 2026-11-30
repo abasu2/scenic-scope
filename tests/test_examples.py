@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from scenic_dmp.server import AppState
+from scenic_scope.server import AppState
 
 ROOT = Path(__file__).parent.parent
 WORKSPACES = sorted((ROOT / "examples").glob("*.dmp.json"))
@@ -24,7 +24,7 @@ def test_example_workspace_loads(path):
         f"{path.name} holds a different copy of {program.name}"
     )
     state = AppState()
-    state.load_workspace(data)  # what Load... and `scenic-dmp serve <workspace>.json` do
+    state.load_workspace(data)  # what Load... and `scenic-scope serve <workspace>.json` do
     while state.job.running:
         time.sleep(0.05)
     assert state.job.error is None

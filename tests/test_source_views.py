@@ -7,9 +7,9 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from scenic_dmp import Program, Session, View, session_patch, validate
-from scenic_dmp.server import create_app
-from scenic_dmp.source_views import auto_y, discover, merge, nice_bins
+from scenic_scope import Program, Session, View, session_patch, validate
+from scenic_scope.server import create_app
+from scenic_scope.source_views import auto_y, discover, merge, nice_bins
 from test_view_spec import BRAKE_SPEC
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "pedestrian_views.scenic"

@@ -628,7 +628,7 @@ def error_info(exc, app=None):
         return info
     if app is not None:
         p = app.workspace["program"]
-        filename = str(Path(p["path"]).resolve()) if p["path"] else "<scenic_dmp>"
+        filename = str(Path(p["path"]).resolve()) if p["path"] else "<scenic_scope>"
         n_lines = p["source"].rstrip("\n").count("\n") + 1
         line = col = None
         if getattr(exc, "filename", None) == filename and getattr(exc, "lineno", None):
@@ -660,7 +660,7 @@ def create_app(state=None):
             state.job.stop.set()
         state.executor.shutdown(wait=False, cancel_futures=True)
 
-    app = FastAPI(title="scenic-dmp", lifespan=lifespan)
+    app = FastAPI(title="scenic-scope", lifespan=lifespan)
     app.state.dmp = state
 
     @app.exception_handler(AppError)
@@ -818,7 +818,7 @@ def create_app(state=None):
         @app.get("/", response_class=HTMLResponse)
         def no_frontend():
             return (
-                "<h1>scenic-dmp</h1><p>The frontend isn't built. Run</p>"
+                "<h1>scenic-scope</h1><p>The frontend isn't built. Run</p>"
                 "<pre>npm --prefix web install\nnpm --prefix web run build</pre>"
                 "<p>or use the Vite dev server: <code>npm --prefix web run dev</code>.</p>"
             )

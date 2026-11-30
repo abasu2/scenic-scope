@@ -95,7 +95,7 @@ def patch_block(view, *, nu, p_hat, w, a, M, n):
 
     width = max(len(label) for label in labels)
     lines = [
-        f"# --- Added by scenic-dmp: Jeffrey update for view {view.name!r} ---",
+        f"# --- Added by scenic-scope: Jeffrey update for view {view.name!r} ---",
         f"# f#μ̂ estimated from n = {n} scenes of P. A scene with view value y is kept with",
         "# probability â(y) = ŵ(y) / M, where ŵ(y) = ν(y) / f#μ̂(y), or 1 if y has no samples.",
     ]

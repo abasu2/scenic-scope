@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from scenic_dmp import Program, Session, View
+from scenic_scope import Program, Session, View
 
 # d is uniform on {1, 2, 3}; the view also declares 4, which never occurs.
 TOY = """\

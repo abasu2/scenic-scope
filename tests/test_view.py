@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from scenic_dmp.view import View
+from scenic_scope.view import View
 
 
 def test_numeric_bins_with_overflow():

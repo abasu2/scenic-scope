@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from scenic_dmp import PatchError, Program, Session, View, session_patch, validate
+from scenic_scope import PatchError, Program, Session, View, session_patch, validate
 from test_view_spec import BRAKE_SPEC
 
 PEDESTRIAN = Path(__file__).parent.parent / "examples" / "pedestrian.scenic"

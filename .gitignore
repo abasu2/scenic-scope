@@ -4,4 +4,4 @@ __pycache__/
 .pytest_cache/
 .ipynb_checkpoints/
 web/node_modules/
-src/scenic_dmp/web_dist/
+src/scenic_scope/web_dist/

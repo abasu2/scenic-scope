@@ -64,7 +64,7 @@ class Program:
 
     def compile(self, arg_exprs):
         source, names, first_line = self._inject(arg_exprs)
-        filename = str(self.path) if self.path else "<scenic_dmp>"
+        filename = str(self.path) if self.path else "<scenic_scope>"
         kwargs = dict(filename=filename, mode2D=self.mode2D, params=self.params, **self.compile_options)
         if self.path:
             # Puts the program's directory on sys.path and sets __file__.
@@ -98,7 +98,7 @@ class Program:
             if "\n" in e:
                 raise ProgramError(f"view argument {e!r} must be a single-line expression")
         names = {e: f"{PARAM_PREFIX}{i}" for i, e in enumerate(exprs)}
-        head = self.source.rstrip("\n") + "\n\n# Added by scenic_dmp: view arguments\n"
+        head = self.source.rstrip("\n") + "\n\n# Added by scenic_scope: view arguments\n"
         first_line = head.count("\n") + 1
         lines = [f"param {names[e]} = {e}\n" for e in exprs]
         return head + "".join(lines), names, first_line

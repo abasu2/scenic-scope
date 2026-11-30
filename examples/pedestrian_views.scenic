@@ -1,4 +1,4 @@
-# The program P from scenic-dmp/example.md, with its views defined in the program.
+# A simple program with its views defined in the source.
 # A view is a param named view_<name>; the app sets its values or bins (or detects them).
 from math import isclose
 from scenic.core.distributions import distributionFunction

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from scenic_dmp.server import create_app
+from scenic_scope.server import create_app
 from test_view_spec import BRAKE_SPEC
 
 PEDESTRIAN = Path(__file__).parent.parent / "examples" / "pedestrian.scenic"

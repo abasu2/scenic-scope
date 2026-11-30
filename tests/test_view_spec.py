@@ -6,8 +6,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from scenic_dmp import Program, Session, View, ViewError
-from scenic_dmp.view import detect_values, parse_value
+from scenic_scope import Program, Session, View, ViewError
+from scenic_scope.view import detect_values, parse_value
 
 PEDESTRIAN = Path(__file__).parent.parent / "examples" / "pedestrian.scenic"
 

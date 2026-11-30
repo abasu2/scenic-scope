@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from scenic_dmp import Program, Session, View
+from scenic_scope import Program, Session, View
 
 PEDESTRIAN = Path(__file__).parent.parent / "examples" / "pedestrian.scenic"
 

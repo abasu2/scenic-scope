@@ -8,7 +8,7 @@ exactly.
 import numpy as np
 import pytest
 
-from scenic_dmp import estimate, jeffrey
+from scenic_scope import estimate, jeffrey
 
 BRAKE, CONTINUE = 0, 1
 # (d, c in degrees, f(s), multiplicity out of 20)

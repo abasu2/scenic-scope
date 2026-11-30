@@ -1,4 +1,4 @@
-// Jeffrey's update on a finite view, mirroring src/scenic_dmp/jeffrey.py so the
+// Jeffrey's update on a finite view, mirroring src/scenic_scope/jeffrey.py so the
 // browser can give immediate feedback while ν is dragged. The server stays the
 // source of truth: ν is sent there on release.
 

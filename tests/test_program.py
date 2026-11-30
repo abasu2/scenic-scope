@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from scenic_dmp.program import Program, ProgramError
-from scenic_dmp.sampling import SampleSet
+from scenic_scope.program import Program, ProgramError
+from scenic_scope.sampling import SampleSet
 
 TOY = """\
 class Car: pass

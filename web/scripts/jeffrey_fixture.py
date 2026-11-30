@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from scenic_dmp import jeffrey
+from scenic_scope import jeffrey
 
 rng = np.random.default_rng(0)
 cases = []

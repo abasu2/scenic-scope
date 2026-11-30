@@ -2,9 +2,9 @@ from pathlib import Path
 
 import pytest
 
-from scenic_dmp import Program
-from scenic_dmp.sampling import SampleSet
-from scenic_dmp.scene_geom import map_json, scene_json
+from scenic_scope import Program
+from scenic_scope.sampling import SampleSet
+from scenic_scope.scene_geom import map_json, scene_json
 
 PEDESTRIAN = Path(__file__).parent.parent / "examples" / "pedestrian.scenic"
 SCENIC = Path.home() / "research/scenic-example/vendor/Scenic"

@@ -26,7 +26,7 @@ import math
 PREFIX = "view_"
 
 
-def discover(source, filename="<scenic_dmp>"):
+def discover(source, filename="<scenic_scope>"):
     """The `param view_<name> = <expr>` statements at the top level of a program.
 
     Returns [{"name", "param", "expr", "line"}] in program order, or None if the

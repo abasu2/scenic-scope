@@ -1,4 +1,4 @@
-"""`scenic-dmp serve [program.scenic | workspace.json]`: run the web app locally."""
+"""`scenic-scope serve [program.scenic | workspace.json]`: run the web app locally."""
 
 import argparse
 import json
@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="scenic-dmp", description=__doc__)
+    parser = argparse.ArgumentParser(prog="scenic-scope", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     serve = sub.add_parser("serve", help="run the web app on localhost")
     serve.add_argument("target", nargs="?", help="a .scenic program or a saved workspace .json")
@@ -36,7 +36,7 @@ def main(argv=None):
         state.set_program(mode2D=True)
 
     url = f"http://{args.host}:{args.port}/"
-    print(f"scenic-dmp: serving on {url}", flush=True)
+    print(f"scenic-scope: serving on {url}", flush=True)
     if args.open:
         threading.Timer(1.0, webbrowser.open, [url]).start()
     uvicorn.run(create_app(state), host=args.host, port=args.port, log_level="warning")

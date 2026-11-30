@@ -58,7 +58,7 @@ export function Toolbar() {
   return (
     <header className="toolbar">
       <span className="brand">
-        scenic-dmp <span className={`dot ${connected ? "ok" : "bad"}`} title={connected ? "connected" : "disconnected"} />
+        scenic-scope <span className={`dot ${connected ? "ok" : "bad"}`} title={connected ? "connected" : "disconnected"} />
       </span>
 
       <div className="group">

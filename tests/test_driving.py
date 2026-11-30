@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from scenic_dmp import Program, Session, View
+from scenic_scope import Program, Session, View
 
 SCENIC = Path.home() / "research/scenic-example/vendor/Scenic"
 PROGRAM = SCENIC / "examples/driving/badlyParkedCarPullingIn.scenic"

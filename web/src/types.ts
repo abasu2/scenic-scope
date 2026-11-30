@@ -1,4 +1,4 @@
-// Shapes of the server's JSON (src/scenic_dmp/server.py, Session.state()).
+// Shapes of the server's JSON (src/scenic_scope/server.py, Session.state()).
 
 export interface Binding {
   name: string;
