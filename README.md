@@ -50,7 +50,7 @@ You need:
 
 ## Usage
 
-Start the app on a Scenic program, then open http://127.0.0.1:8765/ (or add `--open` to have it opened for you):
+Start the app on a Scenic program, then open http://127.0.0.1:8765 (or add `--open` to have it opened for you):
 
 ```sh
 .venv/bin/scenic-scope serve examples/pedestrian.scenic
@@ -95,8 +95,8 @@ needs, such as `gap = distance from ego to ped`. Then write the view as a Python
 | Argument      | Default     | What it does |
 | ------------- | ----------- | ------------ |
 | `target`      | none        | The `.scenic` program to open, or a workspace `.json` saved with **Save…**. Without one, the app starts with an empty program and you can use **Open…**. |
-| `--mode2D`    | off         | Compiles the program in Scenic's 2D mode, which driving-domain programs need. The **2D** checkbox in the toolbar does the same. A workspace keeps its own setting, so this has no effect on a `.json`. |
-| `--host HOST` | `127.0.0.1` | The address the server listens on. The server runs view expressions as Python, so only change this on a network where you trust everyone who can reach it. |
+| `--mode2D`    | off         | Compiles the program in Scenic's 2D mode (which driving-domain programs need). The **2D** checkbox in the toolbar also does this. |
+| `--host HOST` | `127.0.0.1` | The address the server listens on. |
 | `--port PORT` | `8765`      | The port the server listens on. |
 | `--open`      | off         | Opens the app in your default browser once the server starts. |
 
