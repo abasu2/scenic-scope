@@ -71,7 +71,7 @@ def test_source_patch_calls_the_programs_function():
     assert "def __dmp_view" not in block and "import" not in block
     assert f"require not (brake(d, c) == 'continue') or __dmp_u < {s.a[1]:.6g}" in block
     result, _ = validate(s, 3000)
-    assert result["nu_in_ci"] == [True, True]
+    assert result["views"][0]["nu_in_ci"] == [True, True]
 
 
 def test_source_patch_parenthesizes_scenic_operators():
@@ -85,7 +85,7 @@ def test_source_patch_parenthesizes_scenic_operators():
     assert "(distance from ego to ped) < 2.5" not in block
     assert "require not (2.5 <= (distance from ego to ped) < 3.5) or __dmp_u <" in block
     result, _ = validate(s, 2000)
-    assert all(result["nu_in_ci"])
+    assert all(result["views"][0]["nu_in_ci"])
 
 
 def wait(client, timeout=60):
@@ -102,7 +102,7 @@ def test_server_discovers_detects_and_follows_edits():
         c.post("/api/program/open", json={"path": str(EXAMPLE)})
         ws = c.get("/api/state").json()["workspace"]["workspace"]
         assert [(v["name"], v.get("values")) for v in ws["views"]] == [("brake", None), ("d", None)]
-        assert ws["f"] == "brake" and ws["preview"] == "d"
+        assert ws["edited"] == ["brake"] and ws["preview"] == "d"
 
         # Detect works before any sampling, from a probe.
         r = c.post("/api/views/detect", json={"spec": ws["views"][1]}).json()
@@ -115,19 +115,19 @@ def test_server_discovers_detects_and_follows_edits():
         s = c.get("/api/state").json()
         views = s["workspace"]["workspace"]["views"]
         assert views[0]["values"] == ["brake", "continue"] and views[1]["values"] == ["1", "2", "3"]
-        assert s["state"]["state"]["labels"] == ["brake", "continue"]
+        assert s["state"]["state"]["marginals"][0]["labels"] == ["brake", "continue"]
         assert s["state"]["state"]["previews"][0]["name"] == "d"
 
         # The client can't change a source view's expression, only its values.
         stale = [{**views[0], "expr": "something else", "values": ["continue", "brake"]}, views[1]]
-        r = c.post("/api/views", json={"views": stale, "f": "brake"}).json()
+        r = c.post("/api/views", json={"views": stale, "edited": ["brake"]}).json()
         assert r["views"][0]["expr"] == "brake(d, c)" and r["views"][0]["values"] == ["continue", "brake"]
 
         # Removing a view's param from P removes the view; f falls back.
         source = EXAMPLE.read_text().replace("param view_brake = brake(d, c)\n", "")
         c.post("/api/program", json={"source": source})
         ws = c.get("/api/state").json()["workspace"]["workspace"]
-        assert [v["name"] for v in ws["views"]] == ["d"] and ws["f"] == "d"
+        assert [v["name"] for v in ws["views"]] == ["d"] and ws["edited"] == ["d"]
 
         # A syntax error while typing keeps the last good views.
         c.post("/api/program", json={"source": source + "x = (\n"})

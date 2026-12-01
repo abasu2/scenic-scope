@@ -1,6 +1,7 @@
 import { api } from "../api";
-import { nEff, normalize, previewAfter, readout } from "../lib/jeffrey";
+import { nEff, previewAfter } from "../lib/jeffrey";
 import { int, niceMax, pct } from "../lib/format";
+import { currentReadout } from "../lib/readout";
 import { attempt, setStore, useStore } from "../store";
 import { PAD, W, XLabel, YAxis } from "./chart";
 import { M } from "./Math";
@@ -15,13 +16,13 @@ export function PreviewCard() {
   const selection = useStore((s) => s.selection);
   if (!est || est.previews.length === 0) return null;
   const preview = est.previews.find((p) => p.name === est.preview_name) ?? est.previews[0];
-  // Locked edits need not sum to 1 until they are applied.
-  const nu = localNu ? normalize(localNu) : est.nu;
-  const ro = nu && readout(nu, est.p_hat, est.supported);
+  // Reweighting by the joint view's ŵ, for the ν's on screen (locked edits rescaled to sum to 1).
+  const shown = currentReadout(est, localNu);
+  const ro = shown.kind === "ok" ? shown : null;
   const n = preview.counts.reduce((a, b) => a + b, 0);
   const before = preview.counts.map((c) => c / n);
   const after = ro ? previewAfter(preview.joint, ro.w) : null;
-  const neff = nu && ro ? nEff(nu, est.p_hat, est.n) : null;
+  const neff = ro ? nEff(ro.nu, est.joint.p_hat, est.n) : null;
 
   const K = preview.labels.length;
   const rotate = K > 12;
@@ -57,7 +58,7 @@ export function PreviewCard() {
             </>
           ) : (
             <>
-              <M tex="\nu" /> is blocked
+              <M tex="\nu" /> {shown.kind === "infeasible" ? "is infeasible" : "is blocked"}
             </>
           )}
         </span>

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type ScenesSource } from "../api";
 import { int } from "../lib/format";
-import { setStore, useStore } from "../store";
+import { setStore, useStore, viewLabels } from "../store";
 import type { MapData, Scene, SceneObject } from "../types";
 import { M, MathText } from "./Math";
 import { tip } from "./Tip";
@@ -30,7 +30,7 @@ export function SceneGallery() {
   const [map, setMap] = useState<MapData | null>(null);
   const [open, setOpen] = useState<Scene | null>(null);
 
-  const nuKey = source === "muprime" ? est?.nu.join(",") : "";
+  const nuKey = source === "muprime" ? est?.joint.w?.join(",") : "";
   const ready = est !== null;
   const unchecked = source === "pprime" && !hasValidation;
 
@@ -65,11 +65,7 @@ export function SceneGallery() {
   }, [ready, source, selection?.view, selection?.value, shuffle, programId, jobsFinished, nuKey, unchecked]);
 
   if (!est) return null;
-  const selLabel =
-    selection &&
-    (selection.view === est.view
-      ? est.labels[selection.value]
-      : est.previews.find((p) => p.name === selection.view)?.labels[selection.value]);
+  const selLabel = selection && viewLabels(est, selection.view)?.[selection.value];
 
   return (
     <section className="card">

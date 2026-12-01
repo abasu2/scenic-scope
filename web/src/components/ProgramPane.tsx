@@ -131,7 +131,8 @@ function ProgramEditor() {
 function PatchView() {
   const est = useStore((s) => s.est);
   const localNu = useStore((s) => s.localNu);
-  const locked = useStore((s) => s.nuLocked);
+  const locked = useStore((s) => s.nuLocked.length > 0);
+  const local = Object.keys(localNu).length > 0;
   const path = useStore((s) => s.workspace?.program.path);
   const [patch, setPatch] = useState<Patch | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -150,11 +151,15 @@ function PatchView() {
       async () => {
         try {
           let p: Patch;
-          if (localNu) {
+          if (local) {
             // Locked edits need not sum to 1 until they are applied.
-            const nu = normalize(localNu);
-            if (!nu) throw new Error("ν is 0 everywhere; give at least one value some probability.");
-            p = await api.previewPatch(nu);
+            const nus: Record<string, number[]> = {};
+            for (const [view, raw] of Object.entries(localNu)) {
+              const nu = normalize(raw);
+              if (!nu) throw new Error(`ν for ${view} is 0 everywhere; give at least one value some probability.`);
+              nus[view] = nu;
+            }
+            p = await api.previewPatch(nus);
           } else {
             p = await api.patch();
           }
@@ -166,13 +171,13 @@ function PatchView() {
           if (!cancelled) setError((e as Error).message);
         }
       },
-      localNu ? 50 : 0,
+      local ? 50 : 0,
     );
     return () => {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [est, localNu]);
+  }, [est, localNu, local]);
 
   useEffect(() => {
     if (!patch || !host.current) return;
@@ -227,9 +232,9 @@ function PatchView() {
       <div className="patch-head">
         {patch && !error ? (
           <span>
-            Jeffrey patch for <code>{patch.view}</code>: <M tex="M =" /> {sig(patch.M)}, <M tex="P' \approx" />{" "}
-            {sig(patch.predicted_iters)}{" "}
-            iterations/scene{localNu ? (locked ? " (locked, rescaled to 100%)" : " (dragging)") : ""}
+            Jeffrey patch for <code>{patch.views.join(", ")}</code>: <M tex="M =" /> {sig(patch.M)},{" "}
+            <M tex="P' \approx" /> {sig(patch.predicted_iters)} iterations/scene
+            {local ? (locked ? " (locked, rescaled to 100%)" : " (dragging)") : ""}
           </span>
         ) : (
           <span className="muted">{error ? <MathText text={error} /> : "…"}</span>

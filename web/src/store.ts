@@ -4,7 +4,7 @@ import type { ErrorInfo, Estimates, Job, ServerMessage, Validation, ViewErrorIte
 
 export interface Draft {
   views: ViewSpec[];
-  f: string | null;
+  edited: string[];
 }
 
 export interface Selection {
@@ -27,12 +27,12 @@ interface Store {
   draftDirty: boolean;
   viewErrors: ViewErrorItem[];
   /**
-   * ν while a bar is dragged, or while ν is locked, before it is sent to the server.
-   * While locked it need not sum to 1; use shownNu() for the normalized ν.
+   * Per edited view, ν while a bar is dragged or while the view is locked, before it is sent to the server.
+   * While locked it need not sum to 1; lib/readout.ts normalizes it.
    */
-  localNu: number[] | null;
-  /** While locked, each bar is edited on its own; unlocking rescales ν to sum to 1 and sends it. */
-  nuLocked: boolean;
+  localNu: Record<string, number[]>;
+  /** Views whose bars are locked: each bar is edited on its own; unlocking rescales ν to sum to 1 and sends it. */
+  nuLocked: string[];
   /** A view value picked by clicking a bar, which filters the scene gallery. */
   selection: Selection | null;
   notice: ErrorInfo | null;
@@ -50,16 +50,21 @@ export const useStore = create<Store>(() => ({
   job: null,
   jobsFinished: 0,
   validation: null,
-  draft: { views: [], f: null },
+  draft: { views: [], edited: [] },
   draftDirty: false,
   viewErrors: [],
-  localNu: null,
-  nuLocked: false,
+  localNu: {},
+  nuLocked: [],
   selection: null,
   notice: null,
   programError: null,
   reveal: null,
 }));
+
+/** The labels of an edited or preview view, or undefined if there is none by that name. */
+export function viewLabels(est: Estimates, view: string): string[] | undefined {
+  return (est.marginals.find((m) => m.view === view) ?? est.previews.find((p) => p.name === view))?.labels;
+}
 
 export function revealLine(line: number) {
   setStore({ reveal: { line, nonce: Math.random() } });
@@ -72,21 +77,26 @@ export function onMessage(msg: ServerMessage) {
   switch (msg.type) {
     case "workspace":
       setStore({ workspace: msg.workspace });
-      if (!s.draftDirty) setStore({ draft: { views: msg.workspace.views, f: msg.workspace.f }, viewErrors: [] });
+      if (!s.draftDirty) setStore({ draft: { views: msg.workspace.views, edited: msg.workspace.edited }, viewErrors: [] });
       break;
     case "state": {
       const est = msg.state.n > 0 ? (msg.state as Estimates) : null;
       setStore({ est, dirty: msg.dirty, programId: msg.program_id });
-      // Drop locked edits made for a view or set of values that no longer exists.
-      if (s.nuLocked) {
-        const old = s.est;
-        const same = est && old && est.view === old.view && est.labels.join("\u0000") === old.labels.join("\u0000");
-        if (!same) setStore({ nuLocked: false, localNu: null });
+      // Drop local and locked edits made for a view or set of values that is no longer edited.
+      const labelsKey = (e: Estimates | null, view: string) =>
+        e?.marginals.find((m) => m.view === view)?.labels.join("\u0000");
+      const same = (view: string) => labelsKey(est, view) !== undefined && labelsKey(est, view) === labelsKey(s.est, view);
+      const local = Object.keys(s.localNu);
+      if (local.some((v) => !same(v)) || s.nuLocked.some((v) => !same(v))) {
+        setStore({
+          localNu: Object.fromEntries(Object.entries(s.localNu).filter(([v]) => same(v))),
+          nuLocked: s.nuLocked.filter(same),
+        });
       }
       // Forget a selected bar whose view or value no longer exists.
       const sel = s.selection;
       if (sel) {
-        const labels = !est ? null : sel.view === est.view ? est.labels : est.previews.find((p) => p.name === sel.view)?.labels;
+        const labels = est && viewLabels(est, sel.view);
         if (!labels || sel.value >= labels.length) setStore({ selection: null });
       }
       break;

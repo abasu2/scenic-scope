@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from scenic_scope import Program, Session, View
+from scenic_scope import Program, Session, View, ViewError, jeffrey
 
 # d is uniform on {1, 2, 3}; the view also declares 4, which never occurs.
 TOY = """\
@@ -119,15 +119,21 @@ def test_state_is_plain_json_and_listeners_fire(session):
     session.set_nu([2.0, 1.0, 1.0, 0.0])
     assert seen == [600]
     state = json.loads(json.dumps(session.state()))
-    assert state["labels"] == ["1", "2", "3", "4"]
-    assert state["supported"] == [True, True, True, False]
-    assert state["nu"] == pytest.approx([0.5, 0.25, 0.25, 0])
+    assert state["views"] == ["d"]
+    (d,) = state["marginals"]
+    assert d["labels"] == ["1", "2", "3", "4"]
+    assert d["supported"] == [True, True, True, False]
+    assert d["nu"] == pytest.approx([0.5, 0.25, 0.25, 0]) and d["nu_edited"]
+    # With one edited view, the joint view is that view.
+    assert state["joint"]["shape"] == [4]
+    assert state["joint"]["counts"] == d["counts"]
+    assert state["joint"]["nu"] == pytest.approx(d["nu"])
     assert state["M"] == pytest.approx(session.M)
     (x,) = state["previews"]
     assert x["name"] == "x" and state["preview_name"] == "x"
     # The joint table of (f, g) counts has the f counts as row sums and g counts as column sums.
     joint = np.array(x["joint"])
-    assert joint.sum(axis=1).tolist() == state["counts"]
+    assert joint.sum(axis=1).tolist() == d["counts"]
     assert joint.sum(axis=0).tolist() == x["counts"]
 
 
@@ -151,3 +157,53 @@ def test_failed_view_leaves_session_unchanged(session):
     with pytest.raises(ValueError, match="not in its declared values"):
         session.set_view(d_view(values=(1, 2)))
     assert session.state() == before
+
+
+# --- several edited views ---------------------------------------------------------
+
+
+def test_two_views_get_their_marginals():
+    s = Session(Program(TOY), [d_view(), x_view()], seed=1).sample(600)
+    assert s.shape == (4, 4) and len(s.labels) == 16 and s.labels[0] == "1 | < 0"
+    assert s.M == pytest.approx(1) and s.nu == pytest.approx(s.p_hat)  # nothing edited yet
+    s.set_nu([0.6, 0.2, 0.2, 0], "d")
+    s.drag("[5, 10)", 0.7, view="x")
+    assert s.marginal("d").nu_edited and s.marginal("x").nu[2] == pytest.approx(0.7)
+    d, x = jeffrey.marginals_of(s.nu, s.shape)
+    assert d == pytest.approx([0.6, 0.2, 0.2, 0])
+    assert x == pytest.approx(s.marginal("x").nu)
+    assert s.w is not None and s.M > 1
+    assert "joint (" in s.summary()
+    s.reset_nu()
+    assert s.M == pytest.approx(1) and not s.nu_edited
+
+
+def test_several_views_need_the_view_named():
+    s = Session(Program(TOY), [d_view(), x_view()], seed=1).sample(300)
+    with pytest.raises(ValueError, match="say which"):
+        s.set_nu([0.5, 0.5, 0, 0])
+    with pytest.raises(ValueError, match="not an edited view"):
+        s.set_nu([1, 0, 0, 0], "nope")
+    with pytest.raises(ValueError, match="'4'"):
+        s.set_nu({"4": 1}, "d")
+
+
+def test_marginals_that_cant_hold_together_are_infeasible():
+    # Two views of the same variable: their ν's have to agree.
+    s = Session(Program(TOY), [d_view(), View("d2", ["d"], int, values=[1, 2, 3])], seed=1).sample(300)
+    s.set_nu([0.6, 0.2, 0.2, 0], "d")
+    assert s.infeasible and s.blocked == []
+    assert s.w is None and s.M is None and s.nu is None
+    assert "INFEASIBLE" in s.summary()
+    s.set_nu([0.6, 0.2, 0.2], "d2")
+    assert not s.infeasible
+    assert s.nu.reshape(s.shape)[np.arange(3), np.arange(3)] == pytest.approx([0.6, 0.2, 0.2])
+
+
+def test_too_many_combinations():
+    many = View("x", ["x"], float, bins=np.linspace(0, 10, 101))
+    other = View("y", ["x"], float, bins=np.linspace(0, 10, 101))
+    s = Session(Program(TOY), many, seed=1).sample(50)
+    with pytest.raises(ViewError, match="at most 10000"):
+        s.set_views([many, other])
+    assert s.views == [many]

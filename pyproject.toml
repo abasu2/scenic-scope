@@ -7,7 +7,7 @@ name = "scenic-scope"
 version = "0.1.0"
 description = "Visualize f#mu for a Scenic program and view, edit a desired nu, and write the patched program"
 requires-python = ">=3.11"
-dependencies = ["scenic==3.1.1", "numpy", "shapely", "fastapi", "uvicorn[standard]"]
+dependencies = ["scenic==3.1.1", "numpy", "scipy", "shapely", "fastapi", "uvicorn[standard]"]
 
 [project.optional-dependencies]
 dev = ["pytest", "ipykernel", "httpx"]

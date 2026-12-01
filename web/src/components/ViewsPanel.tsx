@@ -8,7 +8,8 @@ import { tip } from "./Tip";
 
 const EDIT_NU_TIP = (
   <>
-    Edit <M tex="\nu" /> on this view; the others are previews
+    Edit <M tex="\nu" /> on this view. Check several to give each its own <M tex="\nu" /> at once; unchecked views are
+    previews
   </>
 );
 
@@ -35,9 +36,9 @@ function newView(existing: ViewSpec[]): ViewSpec {
 /** Apply the draft views; the server reclassifies or resamples as needed. */
 export async function applyViews(): Promise<boolean> {
   const { draft, workspace } = useStore.getState();
-  const r = await attempt(() => api.setViews(draft.views, draft.f, workspace?.preview ?? null));
+  const r = await attempt(() => api.setViews(draft.views, draft.edited, workspace?.preview ?? null));
   if (!r) return false;
-  setStore({ draft: { views: r.views, f: r.f }, draftDirty: false, viewErrors: [] });
+  setStore({ draft: { views: r.views, edited: r.edited }, draftDirty: false, viewErrors: [] });
   return true;
 }
 
@@ -48,27 +49,32 @@ export function ViewsPanel() {
   const workspace = useStore((s) => s.workspace);
   const running = useStore((s) => s.job?.running ?? false);
 
-  const update = (views: ViewSpec[], f = draft.f) => setStore({ draft: { views, f }, draftDirty: true });
+  const update = (views: ViewSpec[], edited = draft.edited) => setStore({ draft: { views, edited }, draftDirty: true });
 
-  const chooseF = async (name: string) => {
+  // The edited views in the views' order; with none named, the server edits the first view.
+  const named = draft.views.map((v) => v.name).filter((n) => draft.edited.includes(n));
+  const edited = named.length ? named : draft.views.slice(0, 1).map((v) => v.name);
+
+  const toggleEdited = async (name: string, on: boolean) => {
+    const next = draft.views.map((v) => v.name).filter((n) => (n === name ? on : edited.includes(n)));
+    if (next.length === 0) return;
     if (draftDirty) {
-      update(draft.views, name);
+      update(draft.views, next);
       return;
     }
-    setStore({ draft: { ...draft, f: name } });
-    const r = await attempt(() => api.setViews(draft.views, name, workspace?.preview ?? null));
-    if (r) setStore({ draft: { views: r.views, f: r.f } });
+    setStore({ draft: { ...draft, edited: next } });
+    const r = await attempt(() => api.setViews(draft.views, next, workspace?.preview ?? null));
+    if (r) setStore({ draft: { views: r.views, edited: r.edited } });
     else setStore({ draft });
   };
 
   const revert = () =>
     setStore({
-      draft: { views: workspace?.views ?? [], f: workspace?.f ?? null },
+      draft: { views: workspace?.views ?? [], edited: workspace?.edited ?? [] },
       draftDirty: false,
       viewErrors: [],
     });
 
-  const f = draft.f ?? draft.views[0]?.name ?? null;
   return (
     <section className="card">
       <div className="card-head">
@@ -85,17 +91,22 @@ export function ViewsPanel() {
         </p>
       )}
       {draft.views.map((spec, i) => {
+        const isEdited = edited.includes(spec.name);
         const common = {
           spec,
-          isF: spec.name === f,
+          isEdited,
+          onlyEdited: isEdited && edited.length === 1,
           errors: viewErrors.filter((e) => e.index === i),
           disabled: running,
           onChange: (next: ViewSpec) => {
             const views = draft.views.slice();
             views[i] = next;
-            update(views, spec.name === f ? next.name : draft.f);
+            update(
+              views,
+              edited.map((n) => (n === spec.name ? next.name : n)),
+            );
           },
-          onChooseF: () => chooseF(spec.name),
+          onToggleEdited: (on: boolean) => toggleEdited(spec.name, on),
         };
         return spec.source ? (
           <SourceViewCard key={`src-${spec.name}`} {...common} />
@@ -103,7 +114,12 @@ export function ViewsPanel() {
           <ViewCard
             key={i}
             {...common}
-            onRemove={() => update(draft.views.filter((_, j) => j !== i), spec.name === f ? null : draft.f)}
+            onRemove={() =>
+              update(
+                draft.views.filter((_, j) => j !== i),
+                edited.filter((n) => n !== spec.name),
+              )
+            }
           />
         );
       })}
@@ -122,19 +138,39 @@ export function ViewsPanel() {
 
 interface CardProps {
   spec: ViewSpec;
-  isF: boolean;
+  isEdited: boolean;
+  /** The only edited view, which can't be unchecked. */
+  onlyEdited: boolean;
   errors: ViewErrorItem[];
   disabled: boolean;
   onChange: (spec: ViewSpec) => void;
-  onChooseF: () => void;
+  onToggleEdited: (on: boolean) => void;
+}
+
+/** The "edit ν" checkbox of a view card. */
+function EditCheckbox({ isEdited, onlyEdited, disabled, onToggleEdited }: CardProps) {
+  return (
+    <label className="radio" {...tip(onlyEdited ? <>{EDIT_NU_TIP}. At least one view is edited.</> : EDIT_NU_TIP)}>
+      <input
+        type="checkbox"
+        checked={isEdited}
+        onChange={(e) => onToggleEdited(e.target.checked)}
+        disabled={disabled || onlyEdited}
+      />
+      <span>
+        edit <M tex="\nu" />
+      </span>
+    </label>
+  );
 }
 
 /** A view defined in P as `param view_<name> = <expr>`; only its values or bins are edited here. */
-function SourceViewCard({ spec, isF, errors, disabled, onChange, onChooseF }: CardProps) {
+function SourceViewCard(props: CardProps) {
+  const { spec, isEdited, errors, disabled, onChange } = props;
   const messages = errors.map((e) => e.message);
   const unset = spec.values === undefined && spec.bins === undefined;
   return (
-    <div className={`view-card source${isF ? " is-f" : ""}${errors.length ? " has-error" : ""}`}>
+    <div className={`view-card source${isEdited ? " is-f" : ""}${errors.length ? " has-error" : ""}`}>
       <div className="view-head">
         <span className="view-name static">{spec.name}</span>
         {spec.line ? (
@@ -144,12 +180,7 @@ function SourceViewCard({ spec, isF, errors, disabled, onChange, onChooseF }: Ca
         ) : (
           <span className="muted small">in P</span>
         )}
-        <label className="radio" {...tip(EDIT_NU_TIP)}>
-          <input type="radio" checked={isF} onChange={onChooseF} disabled={disabled} />
-          <span>
-            edit <M tex="\nu" />
-          </span>
-        </label>
+        <EditCheckbox {...props} />
       </div>
       <code className="source-line" title="Edit this in the program">
         param {spec.param} = {spec.expr}
@@ -165,7 +196,7 @@ function SourceViewCard({ spec, isF, errors, disabled, onChange, onChooseF }: Ca
 
 /** A view built in the form: bindings to Scenic expressions plus a Python expression. */
 function ViewCard(props: CardProps & { onRemove: () => void }) {
-  const { spec, isF, errors, disabled, onChange } = props;
+  const { spec, isEdited, errors, disabled, onChange } = props;
   const bindings = spec.bindings ?? [];
   const err = (field: string) => errors.filter((e) => e.field === field).map((e) => e.message);
   const other = errors.filter((e) => !["name", "bindings", "expr", "values", "bins"].includes(e.field ?? ""));
@@ -176,7 +207,7 @@ function ViewCard(props: CardProps & { onRemove: () => void }) {
 
   const argList = bindings.map((b) => b.name || "?").join(", ");
   return (
-    <div className={`view-card${isF ? " is-f" : ""}${errors.length ? " has-error" : ""}`}>
+    <div className={`view-card${isEdited ? " is-f" : ""}${errors.length ? " has-error" : ""}`}>
       <div className="view-head">
         <input
           className="view-name"
@@ -185,12 +216,7 @@ function ViewCard(props: CardProps & { onRemove: () => void }) {
           disabled={disabled}
           aria-label="View name"
         />
-        <label className="radio" {...tip(EDIT_NU_TIP)}>
-          <input type="radio" checked={isF} onChange={props.onChooseF} disabled={disabled} />
-          <span>
-            edit <M tex="\nu" />
-          </span>
-        </label>
+        <EditCheckbox {...props} />
         <button className="icon" onClick={props.onRemove} disabled={disabled} title="Remove view">
           ×
         </button>

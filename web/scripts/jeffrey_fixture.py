@@ -47,6 +47,44 @@ for k in [2, 3, 5, 8]:
             "after": jeffrey.reweighted_hist(g_idx, sample_w, kg).tolist(),
             "n_eff": float(jeffrey.n_eff(sample_w)),
         })
+
+# IPF on joint tables with structural zeros: marginals taken from a random table on supp(q), so
+# feasible, and the same marginals for a q that can't meet them, so infeasible.
+ipf_cases = []
+for shape in [(2, 2), (3, 4), (2, 3, 2), (4, 3)]:
+    size = int(np.prod(shape))
+    for _ in range(4):
+        q = rng.random(size) * (rng.random(size) > 0.3)
+        q[rng.integers(size)] += 0.1
+        q /= q.sum()
+        target = rng.random(size) * (q > 0)
+        target /= target.sum()
+        marginals = jeffrey.marginals_of(target, shape)
+        p, r = jeffrey.ipf(q, shape, marginals, max_iter=1000)
+        nu = jeffrey.joint_nu(q, shape, marginals)
+        ipf_cases.append({
+            "q": q.tolist(), "shape": list(shape), "marginals": [m.tolist() for m in marginals],
+            "p": p.tolist(), "residual": r, "joint_nu": None if nu is None else nu.tolist(),
+        })
+# P forces the views to agree: diagonal support with different marginals.
+q = np.diag([0.2, 0.3, 0.5]).ravel()
+marginals = [np.array([0.2, 0.3, 0.5]), np.array([0.5, 0.3, 0.2])]
+p, r = jeffrey.ipf(q, (3, 3), marginals, max_iter=1000)
+assert jeffrey.joint_nu(q, (3, 3), marginals) is None
+ipf_cases.append({
+    "q": q.tolist(), "shape": [3, 3], "marginals": [m.tolist() for m in marginals],
+    "p": p.tolist(), "residual": r, "joint_nu": None,
+})
+
+# Feasible only on the boundary: (0, 1) must be 0, which IPF approaches like 1/t.
+q = np.array([1.0, 1.0, 0.0, 1.0]) / 3
+marginals = [np.array([0.5, 0.5]), np.array([0.5, 0.5])]
+p, r = jeffrey.ipf(q, (2, 2), marginals, max_iter=1000)
+ipf_cases.append({
+    "q": q.tolist(), "shape": [2, 2], "marginals": [m.tolist() for m in marginals],
+    "p": p.tolist(), "residual": r, "joint_nu": jeffrey.joint_nu(q, (2, 2), marginals).tolist(),
+})
+
 out = Path(__file__).parent.parent / "src" / "lib" / "jeffrey.fixture.json"
-out.write_text(json.dumps(cases))
-print(f"wrote {len(cases)} cases to {out}")
+out.write_text(json.dumps({"cases": cases, "ipf": ipf_cases}))
+print(f"wrote {len(cases)} + {len(ipf_cases)} cases to {out}")

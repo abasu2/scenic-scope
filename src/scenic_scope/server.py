@@ -3,7 +3,7 @@
 Commands come in over REST; the server pushes typed JSON messages to every
 connected WebSocket:
 
-- {"type": "workspace", ...}  program source and settings, view specs, f, g, seed, n
+- {"type": "workspace", ...}  program source and settings, view specs, edited views, preview, seed, n
 - {"type": "state", ...}      Session.state() plus whether the program changed since sampling
 - {"type": "job", ...}        the running or last job: sampling or checking P′
 - {"type": "validation", ...} f#μ̂_{P′} against ν, or null
@@ -37,7 +37,7 @@ from .source_views import auto_y, discover, merge, needs_y
 from .view import View, ViewError, detect_values, spec_args, spec_function
 
 WEB_DIST = Path(__file__).parent / "web_dist"
-WORKSPACE_VERSION = 1
+WORKSPACE_VERSION = 2  # 2: "edited" (a list of views) replaces version 1's "f"
 
 
 class AppError(Exception):
@@ -88,7 +88,7 @@ class AppState:
             "program": {"source": "", "path": None, "mode2D": False, "params": {}},
             "source_rev": 0,
             "views": [],
-            "f": None,
+            "edited": [],
             "preview": None,
             "seed": 0,
             "n": 1000,
@@ -207,10 +207,9 @@ class AppState:
             return False
         ws["views"] = merged
         names = [s["name"] for s in merged]
-        if ws["f"] not in names:
-            ws["f"] = names[0] if names else None
-        if ws["preview"] not in names or ws["preview"] == ws["f"]:
-            ws["preview"] = next((n for n in names if n != ws["f"]), None)
+        ws["edited"] = [n for n in ws["edited"] if n in names] or names[:1]
+        if ws["preview"] not in names or ws["preview"] in ws["edited"]:
+            ws["preview"] = next((n for n in names if n not in ws["edited"]), None)
         return True
 
     def _reconcile(self, specs: list[dict]) -> list[dict]:
@@ -235,9 +234,12 @@ class AppState:
         self.set_program(source, path, mode2D=mode2D, external=True)
 
     def build_views(
-        self, specs: list[dict], f: str | None = None
-    ) -> tuple[list[View], View | None, list[View]]:
-        """View objects from specs, with errors listed per view."""
+        self, specs: list[dict], edited: list[str] | None = None
+    ) -> tuple[list[View], list[View], list[View]]:
+        """(all views, the edited ones, the previews) from specs, with errors listed per view.
+
+        The edited views keep the specs' order; with none named, the first view is edited.
+        """
         views, errors, names = [], [], set()
         for i, spec in enumerate(specs):
             try:
@@ -258,38 +260,47 @@ class AppState:
             views.append(view)
         if errors:
             raise AppError("some views are invalid", where="views", errors=errors)
-        f_view = next((v for v in views if v.name == f), views[0] if views else None)
-        also = [v for v in views if v is not f_view]
-        return views, f_view, also
+        wanted = set(edited or [])
+        edited_views = [v for v in views if v.name in wanted] or views[:1]
+        also = [v for v in views if v not in edited_views]
+        return views, edited_views, also
 
-    def set_views(self, specs: list[dict], f: str | None = None, preview: str | None = None) -> dict:
+    def set_views(
+        self, specs: list[dict], edited: list[str] | None = None, preview: str | None = None
+    ) -> dict:
         self.require_idle()
         specs = self._reconcile(specs)
         # Source views without values or bins wait for the next sample, which detects them.
         waiting = [s for s in specs if needs_y(s)]
-        views, f_view, also = self.build_views([s for s in specs if not needs_y(s)], f)
+        views, edited_views, also = self.build_views(
+            [s for s in specs if not needs_y(s)], edited
+        )
         with self.lock:
             session = self.session
             resample = False
-            if f_view is not None and session is not None and session.samples is not None:
-                if waiting or session.needs_resample(f_view, also):
+            if edited_views and session is not None and session.samples is not None:
+                if waiting or session.needs_resample(edited_views, also):
                     resample = True
                 else:
                     try:
                         with session.lock:
-                            session._configure(view=f_view, also=also)
+                            session._configure(views=edited_views, also=also)
                             if preview in {g.name for g in also}:
                                 session.preview_name = preview
                     except ViewError as exc:
-                        raise AppError(str(exc), where="views", view=_view_of(exc, f_view, also),
+                        raise AppError(str(exc), where="views",
+                                       view=_view_of(exc, [*edited_views, *also]),
                                        field=exc.field) from exc
             built = {v.name: v.spec for v in views}
             self.workspace["views"] = [built.get(s["name"], s) for s in specs]
             all_names = [s["name"] for s in specs]
-            self.workspace["f"] = f if f in all_names else (f_view.name if f_view else None)
-            names = [n for n in all_names if n != self.workspace["f"]]
+            chosen = [n for n in all_names if n in set(edited or [])]
+            if not chosen:
+                chosen = [edited_views[0].name] if edited_views else all_names[:1]
+            self.workspace["edited"] = chosen
+            names = [n for n in all_names if n not in chosen]
             self.workspace["preview"] = preview if preview in names else (names[0] if names else None)
-            if f_view is None and not waiting:
+            if not edited_views and not waiting:
                 self.session = None
             self.clear_validation()
         self.publish(self.workspace_msg())
@@ -298,7 +309,8 @@ class AppState:
             self.start_sample(session.n or self.workspace["n"], fresh=True)
         with self.lock:
             ws = self.workspace
-            return {"resampling": resample, "views": ws["views"], "f": ws["f"], "preview": ws["preview"]}
+            return {"resampling": resample, "views": ws["views"], "edited": ws["edited"],
+                    "preview": ws["preview"]}
 
     def detect_rows(self, spec: dict, n: int = 300, seconds: float = 5.0) -> list[tuple]:
         """Sampled values of a spec's arguments: from the cached scenes, or a short probe run."""
@@ -342,7 +354,7 @@ class AppState:
                 "version": WORKSPACE_VERSION,
                 "program": dict(ws["program"]),
                 "views": ws["views"],
-                "f": ws["f"],
+                "edited": ws["edited"],
                 "preview": ws["preview"],
                 "seed": ws["seed"],
                 "n": n,
@@ -351,8 +363,11 @@ class AppState:
 
     def load_workspace(self, data: dict, sample: bool = True) -> None:
         self.require_idle()
-        if data.get("version") != WORKSPACE_VERSION:
+        if data.get("version") not in (1, WORKSPACE_VERSION):
             raise AppError(f"unknown workspace version {data.get('version')!r}", where="workspace")
+        edited = data.get("edited")
+        if edited is None:  # version 1 had one edited view, "f"
+            edited = [data["f"]] if data.get("f") else []
         p = data.get("program") or {}
         self.build_views([s for s in data.get("views") or [] if not needs_y(s)])  # validate first
         with self.lock:
@@ -360,7 +375,7 @@ class AppState:
             self.clear_validation()
             self.workspace.update({
                 "views": data.get("views") or [],
-                "f": data.get("f"),
+                "edited": list(edited),
                 "preview": data.get("preview"),
                 "seed": int(data.get("seed", 0)),
                 "n": int(data.get("n", 1000)),
@@ -407,11 +422,11 @@ class AppState:
                 self.workspace["seed"] = int(seed)
             seed = self.workspace["seed"]
             specs = [dict(s) for s in self.workspace["views"]]
-            f = self.workspace["f"]
+            edited = list(self.workspace["edited"])
             if not specs:
                 raise AppError("define a view first", where="views")
             waiting = [s["name"] for s in specs if needs_y(s)]
-            self.build_views([s for s in specs if not needs_y(s)], f)  # report errors now
+            self.build_views([s for s in specs if not needs_y(s)], edited)  # report errors now
             program = self.program()
             preview = self.workspace["preview"]
 
@@ -422,14 +437,14 @@ class AppState:
 
             if waiting:
                 self._detect_y(job, program, specs, waiting, seed)
-            _, f_view, also = self.build_views(specs, f)
+            _, edited_views, also = self.build_views(specs, edited)
             with self.lock:
                 session = self.session
                 fresh_ = (fresh or bool(waiting) or session is None or session.samples is None
-                          or self.dirty() or session.needs_resample(f_view, also)
+                          or self.dirty() or session.needs_resample(edited_views, also)
                           or seed != session.seed)
                 if session is None:
-                    session = Session(program, f_view, also, seed=seed)
+                    session = Session(program, edited_views, also, seed=seed)
                     session.listeners.append(self._on_session_change)
                     self.session = session
                 for name, by_label in self.pending_nu.items():
@@ -441,7 +456,7 @@ class AppState:
                     self.workspace["n"] = n
 
             if fresh_:
-                session.sample(n, program=program, view=f_view, also=also, seed=seed,
+                session.sample(n, program=program, views=edited_views, also=also, seed=seed,
                                on_progress=progress, should_stop=job.stop.is_set)
                 if preview in {g.name for g in also}:
                     session.set_preview(preview)
@@ -526,15 +541,19 @@ class AppState:
         with session.lock:
             if view is not None:
                 _labels_of(session, view)  # unknown names are a client error
+            pprime_idx = None
             if source == "pprime":
                 if self.validation_samples is None:
                     raise AppError("check P′ by sampling it first", where="scenes")
-                samples, idx = self.validation_samples
+                samples, pprime_idx = self.validation_samples
+                n = len(next(iter(pprime_idx.values())))
                 weights = None
-                if view is not None and view != session.view.name:
-                    view = None  # P′ scenes are only classified by f
+                idx = pprime_idx.get(view) if view is not None else None
+                if idx is None:
+                    view = None  # P′ scenes are only classified by the edited views
             elif source in ("mu", "muprime"):
                 samples = session.samples
+                n = session.n
                 idx = session.view_index(view) if view is not None else None
                 weights = None
                 if source == "muprime":
@@ -543,7 +562,6 @@ class AppState:
                     weights = session.w[session.y_idx]
             else:
                 raise AppError(f"unknown scene source {source!r}", where="scenes")
-            n = len(idx) if idx is not None else (len(weights) if weights is not None else session.n)
             candidates = np.arange(n)
             labels = None
             if view is not None:
@@ -567,7 +585,7 @@ class AppState:
                 item = scene_json(scene)
                 item["index"] = i
                 item["args"] = {expr: _short_repr(col[i]) for expr, col in samples.columns.items()}
-                item["values"] = _scene_values(session, i, source, idx, labels, view)
+                item["values"] = _scene_values(session, i, pprime_idx)
                 out.append(item)
             return {"total": int(len(candidates)), "scenes": out}
 
@@ -596,27 +614,22 @@ def probe_rows(
 
 
 def _labels_of(session: Session, name: str) -> list[str]:
-    if name == session.view.name:
-        return session.labels
-    for g in session.also:
-        if g.name == name:
-            return g.labels
-    raise AppError(f"no view named {name!r}", where="scenes")
+    try:
+        return session.labels_of(name)
+    except KeyError:
+        raise AppError(f"no view named {name!r}", where="scenes") from None
 
 
 def _scene_values(
-    session: Session,
-    i: int,
-    source: str,
-    idx: np.ndarray | None,
-    labels: list[str] | None,
-    view: str | None,
+    session: Session, i: int, pprime_idx: dict[str, np.ndarray] | None
 ) -> dict[str, str]:
-    if source == "pprime":
-        return {session.view.name: session.labels[int(idx[i])]} if idx is not None else {}
+    """Each view's value in scene i: of P′'s scenes (classified by the edited views only) or P's."""
+    if pprime_idx is not None:
+        return {name: session.labels_of(name)[int(idx[i])] for name, idx in pprime_idx.items()}
     out = {}
-    if i < len(session.y_idx):
-        out[session.view.name] = session.labels[int(session.y_idx[i])]
+    if i < session.n:
+        for m in session.marginals.values():
+            out[m.name] = m.labels[int(m.y_idx[i])]
         for g in session.also:
             out[g.name] = g.labels[int(session._g_idx[g.name][i])]
     return out
@@ -630,9 +643,9 @@ def _short_repr(v: object, width: int = 60) -> str:
     return text if len(text) <= width else text[: width - 1] + "…"
 
 
-def _view_of(exc: Exception, f_view: View, also: list[View]) -> str | None:
+def _view_of(exc: Exception, views: list[View]) -> str | None:
     text = str(exc)
-    for v in [f_view, *also]:
+    for v in views:
         if f"view {v.name!r}" in text:
             return v.name
     return None
@@ -719,7 +732,10 @@ def create_app(state: AppState | None = None) -> FastAPI:
 
     @app.post("/api/views")
     def post_views(body: dict = Body(...)):
-        return state.set_views(body.get("views") or [], body.get("f"), body.get("preview"))
+        edited = body.get("edited")
+        if edited is None and body.get("f"):  # one edited view, as before version 2
+            edited = [body["f"]]
+        return state.set_views(body.get("views") or [], edited, body.get("preview"))
 
     @app.post("/api/views/detect")
     def detect(body: dict = Body(...)):
@@ -751,22 +767,31 @@ def create_app(state: AppState | None = None) -> FastAPI:
             raise AppError("sample the program first", where="nu")
         return state.session
 
+    # Each takes the edited view's name as "view", which may be left out if only one view is edited.
+
     @app.put("/api/nu")
     def put_nu(body: dict = Body(...)):
         try:
-            _session().set_nu(body["nu"])
+            _session().set_nu(body["nu"], body.get("view"))
         except ValueError as exc:
             raise AppError(str(exc), where="nu") from exc
         return {"ok": True}
 
     @app.post("/api/nu/reset")
-    def reset_nu():
-        _session().reset_nu()
+    def reset_nu(body: dict | None = Body(None)):
+        """Reset one view's ν, or with no view given, every edited view's."""
+        try:
+            _session().reset_nu((body or {}).get("view"))
+        except ValueError as exc:
+            raise AppError(str(exc), where="nu") from exc
         return {"ok": True}
 
     @app.post("/api/nu/uniform")
-    def uniform_nu():
-        _session().uniform_nu()
+    def uniform_nu(body: dict | None = Body(None)):
+        try:
+            _session().uniform_nu((body or {}).get("view"))
+        except ValueError as exc:
+            raise AppError(str(exc), where="nu") from exc
         return {"ok": True}
 
     @app.get("/api/patch")
@@ -780,10 +805,14 @@ def create_app(state: AppState | None = None) -> FastAPI:
 
     @app.post("/api/patch/preview")
     def preview_patch(body: dict = Body(...)):
+        """P′ for trial ν's {"nus": {view: ν}}, or {"nu": ν} when only one view is edited."""
         session = _session()
         try:
-            patch = session_patch(session, nu=body["nu"])
-        except PatchError as exc:
+            nus = body.get("nus")
+            if nus is None:
+                nus = {session.marginal().name: body["nu"]}
+            patch = session_patch(session, nus=nus)
+        except (PatchError, ValueError) as exc:
             raise AppError(str(exc), where="patch") from exc
         return {**patch, "original": session.program.source}
 

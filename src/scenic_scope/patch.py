@@ -15,18 +15,23 @@ active once per generated scene, outside the rejection loop.)
 f is the view's expression, written as a Python function in P′. The helpers it
 uses (isclose, deg, ...) are imported under prefixed names so they can't clash
 with the program's own names.
+
+With several edited views f_1, ..., f_k, y is a combination of their values,
+the condition is `f_1(s) == y_1 and ... and f_k(s) == y_k`, and ν is the joint
+ν found by iterative proportional fitting (notes, "Multiple Views"). Every
+combination gets its own requirement, including those with no samples.
 """
 
 import ast
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import numpy as np
 from numpy.typing import ArrayLike
 
 from . import estimate, jeffrey
 from .sampling import SampleSet
-from .session import Session
+from .session import Session, joint_labels
 from .view import HELPERS, View, free_names
 
 PREFIX = "__dmp_"
@@ -36,40 +41,64 @@ class PatchError(ValueError):
     pass
 
 
-def session_patch(session: Session, nu: ArrayLike | None = None) -> dict:
-    """P′ for the session's current view and nu, or for a trial nu that isn't committed.
+def session_patch(session: Session, nus: dict[str, ArrayLike] | None = None) -> dict:
+    """P′ for the session's edited views and ν, or for trial ν's that aren't committed.
 
-    Returns {"view", "source", "block", "first_line", "nu", "M", "predicted_iters"}:
-    the full P′ source, the appended block alone, and the 1-based line where it starts.
+    nus maps some edited views' names to a trial ν; the others keep their own.
+    Returns {"views", "source", "block", "first_line", "nu", "M", "predicted_iters"}:
+    the full P′ source, the appended block alone, the 1-based line where it
+    starts, and the joint ν over every combination of the views' values.
     """
     with session.lock:
-        if session.samples is None or getattr(session, "y_idx", None) is None:
+        if session.samples is None or session.y_idx is None:
             raise PatchError("sample the program first")
-        if nu is None:
+        marginals = list(session.marginals.values())
+        names = ", ".join(m.name for m in marginals)
+        if nus is None:
             nu, w, a, M = session.nu, session.w, session.a, session.M
-            blocked = session.blocked
+            blocked, infeasible = session.blocked, session.infeasible
         else:
-            nu = np.asarray(nu, dtype=float)
-            if nu.shape != session.p_hat.shape or np.any(nu < 0) or nu.sum() <= 0:
-                raise PatchError("ν must be nonnegative, with one entry per view value")
-            nu = nu / nu.sum()
-            blocked = [session.labels[i] for i in np.flatnonzero((nu > 0) & ~session.supported)]
+            unknown = sorted(set(nus) - set(session.marginals))
+            if unknown:
+                raise PatchError(f"not edited views: {', '.join(unknown)}")
+            trial, blocked = [], []
+            for m in marginals:
+                nu_i = np.asarray(nus.get(m.name, m.nu), dtype=float)
+                if nu_i.shape != m.p_hat.shape or not np.all(np.isfinite(nu_i)) \
+                        or np.any(nu_i < 0) or nu_i.sum() <= 0:
+                    raise PatchError(
+                        f"ν for {m.name} must be nonnegative, with one entry per value of the view"
+                    )
+                nu_i = nu_i / nu_i.sum()
+                bad = [m.labels[i] for i in np.flatnonzero((nu_i > 0) & ~m.supported)]
+                blocked += bad if len(marginals) == 1 else [f"{m.name}: {b}" for b in bad]
+                trial.append(nu_i)
+            infeasible = False
             if not blocked:
-                w = jeffrey.weights(nu, session.p_hat)
-                a, M = jeffrey.acceptance_probs(w)
+                nu = jeffrey.joint_nu(session.p_hat, session.shape, trial)
+                infeasible = nu is None
+                if not infeasible:
+                    w = jeffrey.weights(nu, session.p_hat)
+                    a, M = jeffrey.acceptance_probs(w)
         if blocked:
             raise PatchError(
                 f"ν puts mass on values with no samples ({', '.join(blocked)}), "
                 "so there is no patch"
             )
-        view = session.view
-        if view.spec is None:
-            raise PatchError(f"view {view.name!r} has no expression source to write into P′")
-        block = patch_block(view, nu=nu, p_hat=session.p_hat, w=w, a=a, M=M, n=session.n)
+        if infeasible:
+            raise PatchError(
+                f"no distribution on the combinations of {names} that P's samples have "
+                "gives each of them its ν, so there is no patch"
+            )
+        views = [m.view for m in marginals]
+        for view in views:
+            if view.spec is None:
+                raise PatchError(f"view {view.name!r} has no expression source to write into P′")
+        block = patch_block(views, nu=nu, p_hat=session.p_hat, w=w, a=a, M=M, n=session.n)
         source = session.program.source
         text, first_line = append_block(source, block)
         return {
-            "view": view.name,
+            "views": [v.name for v in views],
             "source": text,
             "block": block,
             "first_line": first_line,
@@ -85,7 +114,7 @@ def append_block(source: str, block: str) -> tuple[str, int]:
 
 
 def patch_block(
-    view: View,
+    views: View | Sequence[View],
     *,
     nu: np.ndarray,
     p_hat: np.ndarray,
@@ -94,28 +123,60 @@ def patch_block(
     M: float,
     n: int,
 ) -> str:
-    """The lines appended to P for the Jeffrey update on `view`."""
-    spec = view.spec
-    labels = view.labels
-    source = bool(spec.get("source"))
-    if source:
-        # The view is defined in P, so the patch calls P's own expression.
-        call = spec["expr"] if _is_simple(spec["expr"]) else f"({spec['expr']})"
-    else:
+    """The lines appended to P for the Jeffrey update on the joint view of `views`.
+
+    nu, p_hat, w and a are over the combinations of the views' values, in the
+    C order of joint_labels(views). With one view that is just its values.
+    """
+    views = [views] if isinstance(views, View) else list(views)
+    single = len(views) == 1
+    shape = tuple(v.K for v in views)
+    labels = joint_labels(views)
+
+    calls, fnames = [], {}  # fnames: form view name -> its function's name in P′
+    for view in views:
+        spec = view.spec
+        if spec.get("source"):
+            # The view is defined in P, so the patch calls P's own expression.
+            calls.append(spec["expr"] if _is_simple(spec["expr"]) else f"({spec['expr']})")
+            continue
         fname = PREFIX + "view_" + _identifier(view.name)
-        call = f"{fname}({', '.join(f'({b})' for b in view.args)})"
+        while fname in fnames.values():  # names that differ only in punctuation
+            fname += "_"
+        fnames[view.name] = fname
+        calls.append(f"{fname}({', '.join(f'({b})' for b in view.args)})")
 
     width = max(len(label) for label in labels)
-    lines = [
-        f"# --- Added by scenic-scope: Jeffrey update for view {view.name!r} ---",
-        f"# f#μ̂ estimated from n = {n} scenes of P. A scene with view value y is kept with",
-        "# probability â(y) = ŵ(y) / M, where ŵ(y) = ν(y) / f#μ̂(y), or 1 if y has no samples.",
-    ]
+    if single:
+        lines = [
+            f"# --- Added by scenic-scope: Jeffrey update for view {views[0].name!r} ---",
+            f"# f#μ̂ estimated from n = {n} scenes of P. A scene with view value y is kept with",
+            "# probability â(y) = ŵ(y) / M, where ŵ(y) = ν(y) / f#μ̂(y), or 1 if y has no samples.",
+        ]
+    else:
+        names = ", ".join(repr(v.name) for v in views)
+        lines = [
+            f"# --- Added by scenic-scope: Jeffrey update for views {names} ---",
+            f"# f = ({', '.join(v.name for v in views)}) is the joint view. Its ν has the ν you gave each view as",
+            "# marginals and is otherwise as close to f#μ̂ as it can be (least KL divergence, found by",
+            "# iterative proportional fitting), so P′ keeps P's distribution within each combination y.",
+            f"# f#μ̂ estimated from n = {n} scenes of P. A scene with values y is kept with",
+            "# probability â(y) = ŵ(y) / M, where ŵ(y) = ν(y) / f#μ̂(y), or 1 if y has no samples.",
+        ]
+    unsampled = 0
     for i, label in enumerate(labels):
+        if not single and p_hat[i] == 0:
+            unsampled += 1
+            continue
         row = f"#   {label:<{width}}  f#μ̂ {p_hat[i]:7.2%}  ν {nu[i]:7.2%}  ŵ {w[i]:.4g}  â {a[i]:.4g}"
         if p_hat[i] == 0:
             row += "  (no samples)"
         lines.append(row)
+    if unsampled:
+        lines.append(
+            f"#   ({unsampled} other combination{'s have' if unsampled != 1 else ' has'} no samples: "
+            f"ŵ 1, â {1 / M:.4g})"
+        )
     lines.append(
         f"# M = {M:.4g}: P′ needs about {M:.3g}× as many iterations per scene as P "
         f"(acceptance 1/M = {1 / M:.1%})."
@@ -123,9 +184,12 @@ def patch_block(
 
     requires = []
     for i, label in enumerate(labels):
-        cond = _condition(view, i, call)
         if a[i] >= 1 - 1e-9:
             continue
+        coords = np.unravel_index(i, shape)
+        cond = " and ".join(
+            _condition(view, int(j), call) for view, j, call in zip(views, coords, calls)
+        )
         if a[i] <= 0:
             requires.append(f"require not ({cond})  # {label}: ν = 0, never kept")
         elif p_hat[i] == 0:
@@ -138,22 +202,27 @@ def patch_block(
     if not requires:
         lines.append("# ν = f#μ̂, so no requirement is needed.")
         return "\n".join(lines)
-    if source:
+    forms = [view for view in views if view.name in fnames]
+    if not forms:
         lines.append(f"{PREFIX}u = Range(0, 1)")
         lines.extend(requires)
         return "\n".join(lines)
 
-    tree = ast.parse(spec["expr"], mode="eval")
-    renamable = (free_names(tree) & set(HELPERS)) - set(view.binding_names)
-    renamer = _Rename(renamable)
-    body = _scenic_unparse(renamer.visit(tree))
-    if renamer.used:
+    defs, used = [], set()
+    for view in forms:
+        tree = ast.parse(view.spec["expr"], mode="eval")
+        renamable = (free_names(tree) & set(HELPERS)) - set(view.binding_names)
+        renamer = _Rename(renamable)
+        body = _scenic_unparse(renamer.visit(tree))
+        used |= renamer.used
+        defs.append(f"def {fnames[view.name]}({', '.join(view.binding_names)}):")
+        defs.append(f"    return {body}")
+    if used:
         imports = ", ".join(
-            f"{'radians' if h == 'deg' else h} as {PREFIX}{h}" for h in sorted(renamer.used)
+            f"{'radians' if h == 'deg' else h} as {PREFIX}{h}" for h in sorted(used)
         )
         lines.append(f"from math import {imports}")
-    lines.append(f"def {fname}({', '.join(view.binding_names)}):")
-    lines.append(f"    return {body}")
+    lines.extend(defs)
     if any(f"{PREFIX}u <" in r for r in requires):
         lines.append(f"{PREFIX}u = Range(0, 1)")
     lines.extend(requires)
@@ -244,62 +313,68 @@ def validate(
     on_progress: Callable[[dict], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
 ) -> tuple[dict, SampleSet]:
-    """Sample P′ and compare f#μ̂_{P′} with ν.
+    """Sample P′ and compare each edited view's f_i#μ̂_{P′} with its ν_i.
 
-    Only the values that P's samples have are checked. P′ leaves the others
-    alone (ŵ = 1), so it makes them at about their rate in P, which ν says
-    nothing about; and on the checked values it targets ν scaled down to make
-    room for them (notes.tex, "Program Patch"). So ν(y) is compared with P′'s
-    distribution among the checked values, and an unchecked value gets
-    nu_in_ci = None, with p_hat its share of all of P′'s scenes.
-
-    Returns (result, samples). result holds f#μ̂_{P′} with Wilson 95% CIs,
-    whether each ν(y) lies in its CI, and P′'s measured iterations per scene
-    against the prediction (P's iterations × M). on_progress(result) is called
-    after every chunk with the partial result.
+    Returns (result, samples). result["views"] holds, per edited view,
+    f_i#μ̂_{P′} with Wilson 95% CIs and whether each ν_i(y) lies in its CI;
+    result also has P′'s measured iterations per scene against the prediction
+    (P's iterations x M), and each view's per-scene value indices under
+    "y_idx". on_progress(result) is called after every chunk with the partial
+    result.
     """
     patch = session_patch(session)
     with session.lock:
-        view = session.view
-        checked = session.supported.copy()
+        marginals = list(session.marginals.values())
+        views = [m.view for m in marginals]
+        nus = [m.nu.copy() for m in marginals]
+        supported = [m.supported.copy() for m in marginals]
+        checked_cells = session.supported.copy()
+        shape = session.shape
         program = session.program.with_source(patch["source"])
         seed = session.seed + 1 if seed is None else seed
-    compiled = program.compile(list(view.args))
+    compiled = program.compile(list(dict.fromkeys(a for v in views for a in v.args)))
     samples = SampleSet(compiled, seed)
-    nu = np.array(patch["nu"])
     result = None
 
     def summarize() -> dict:
-        rows = samples.rows(view.args)
-        y_idx = view.classify(rows)
-        k = len(y_idx)
-        counts = estimate.counts(y_idx, view.K)
-        k_checked = int(counts[checked].sum())
-        total = np.where(checked, k_checked, k)
-        p_hat = np.divide(counts, total, out=np.zeros(view.K), where=total > 0)
-        lo, hi = np.zeros(view.K), np.ones(view.K)
-        lo[checked], hi[checked] = estimate.wilson(counts[checked], k_checked)
-        lo[~checked], hi[~checked] = estimate.wilson(counts[~checked], k)
+        idx = [v.classify(samples.rows(v.args)) for v in views]
+        k = len(idx[0])
+        in_checked = checked_cells[np.ravel_multi_index(tuple(idx), shape)]
+        k_checked = int(in_checked.sum())
+        per_view = []
+        for view, v_idx, nu, checked in zip(views, idx, nus, supported):
+            # A checked value counts P′'s checked scenes; an unchecked one counts them all.
+            counts = np.where(
+                checked, estimate.counts(v_idx[in_checked], view.K), estimate.counts(v_idx, view.K)
+            )
+            total = np.where(checked, k_checked, k)
+            p_hat = np.divide(counts, total, out=np.zeros(view.K), where=total > 0)
+            lo, hi = np.zeros(view.K), np.ones(view.K)
+            lo[checked], hi[checked] = estimate.wilson(counts[checked], k_checked)
+            lo[~checked], hi[~checked] = estimate.wilson(counts[~checked], k)
+            per_view.append({
+                "view": view.name,
+                "labels": view.labels,
+                "counts": [int(c) for c in counts],
+                "checked": [bool(c) for c in checked],
+                "p_hat": [float(p) for p in p_hat],
+                "ci_lo": [float(x) for x in lo],
+                "ci_hi": [float(x) for x in hi],
+                "nu": [float(x) for x in nu],
+                "nu_in_ci": [
+                    bool(lo[i] <= nu[i] <= hi[i]) if checked[i] else None for i in range(view.K)
+                ],
+            })
         return {
-            "view": view.name,
-            "labels": view.labels,
+            "views": per_view,
             "n": k,
             "n_checked": k_checked,
             "target": n,
-            "counts": [int(c) for c in counts],
-            "checked": [bool(c) for c in checked],
-            "p_hat": [float(p) for p in p_hat],
-            "ci_lo": [float(x) for x in lo],
-            "ci_hi": [float(x) for x in hi],
-            "nu": [float(x) for x in nu],
-            "nu_in_ci": [
-                bool(lo[i] <= nu[i] <= hi[i]) if checked[i] else None for i in range(view.K)
-            ],
             "mean_iters": float(np.mean(samples.iterations)),
             "predicted_iters": patch["predicted_iters"],
             "M": patch["M"],
             "source": patch["source"],
-            "y_idx": y_idx,
+            "y_idx": {view.name: v_idx for view, v_idx in zip(views, idx)},
         }
 
     def on_chunk(_done: int) -> None:

@@ -34,10 +34,10 @@ export const api = {
   setProgram: (body: { source?: string; mode2D?: boolean; path?: string | null }) =>
     call<{ dirty: boolean }>("POST", "/api/program", body),
   openProgram: (path: string, mode2D?: boolean) => call("POST", "/api/program/open", { path, mode2D }),
-  setViews: (views: ViewSpec[], f: string | null, preview: string | null) =>
-    call<{ resampling: boolean; views: ViewSpec[]; f: string | null; preview: string | null }>("POST", "/api/views", {
+  setViews: (views: ViewSpec[], edited: string[], preview: string | null) =>
+    call<{ resampling: boolean; views: ViewSpec[]; edited: string[]; preview: string | null }>("POST", "/api/views", {
       views,
-      f,
+      edited,
       preview,
     }),
   detect: (spec: ViewSpec) =>
@@ -49,11 +49,13 @@ export const api = {
   setPreview: (name: string) => call("POST", "/api/preview", { name }),
   sample: (n: number, fresh: boolean, seed?: number) => call("POST", "/api/sample", { n, fresh, seed }),
   stop: () => call("POST", "/api/stop"),
-  setNu: (nu: number[]) => call("PUT", "/api/nu", { nu }),
-  resetNu: () => call("POST", "/api/nu/reset"),
-  uniformNu: () => call("POST", "/api/nu/uniform"),
+  setNu: (view: string, nu: number[]) => call("PUT", "/api/nu", { view, nu }),
+  /** Reset one view's ν, or every edited view's. */
+  resetNu: (view?: string) => call("POST", "/api/nu/reset", view === undefined ? {} : { view }),
+  uniformNu: (view: string) => call("POST", "/api/nu/uniform", { view }),
   patch: () => call<Patch>("GET", "/api/patch"),
-  previewPatch: (nu: number[]) => call<Patch>("POST", "/api/patch/preview", { nu }),
+  /** P′ for trial ν's of some edited views; the others keep theirs. */
+  previewPatch: (nus: Record<string, number[]>) => call<Patch>("POST", "/api/patch/preview", { nus }),
   validate: (n: number) => call("POST", "/api/validate", { n }),
   scenes: (q: { source: ScenesSource; view?: string; value?: number; count: number; seed: number }) => {
     const params = new URLSearchParams({ source: q.source, count: String(q.count), seed: String(q.seed) });

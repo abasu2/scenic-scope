@@ -57,7 +57,7 @@ def test_sampling_patch_gives_nu(brake_session):
     result, samples = validate(brake_session, 4000, on_progress=progress.append)
     assert progress and progress[-1]["n"] == 4000
     assert result["n"] == samples.n == 4000
-    assert result["nu_in_ci"] == [True, True]
+    assert result["views"][0]["nu_in_ci"] == [True, True]
     assert result["mean_iters"] == pytest.approx(result["predicted_iters"], rel=0.05)
     assert result["predicted_iters"] == pytest.approx(brake_session.M)
 
@@ -72,8 +72,8 @@ def test_zero_nu_is_a_hard_requirement():
     assert "require not (2 <= __dmp_view_x((x)) < 5)  # [2, 5): ν = 0, never kept" in block
     assert "require not (__dmp_view_x((x)) >= 8) or __dmp_u <" in block
     result, samples = validate(s, 1500)
-    assert result["counts"][1] == 0
-    assert all(result["nu_in_ci"])
+    assert result["views"][0]["counts"][1] == 0
+    assert all(result["views"][0]["nu_in_ci"])
 
 
 @pytest.mark.parametrize("expr, body", [
@@ -119,19 +119,53 @@ def test_unseen_value_is_left_alone():
         "  # 0: no samples, so ŵ = 1"
     ) in block
     result, _ = validate(s, 3000)
-    counts = result["counts"]
+    counts = result["views"][0]["counts"]
     assert counts[0] > 0  # P′ still makes these scenes
     # ... but ν says nothing about them, so they aren't checked, and ν is compared with
     # P′'s distribution among the values P's samples have.
-    assert result["checked"] == [False, True, True]
-    assert result["nu_in_ci"][0] is None
+    assert result["views"][0]["checked"] == [False, True, True]
+    assert result["views"][0]["nu_in_ci"][0] is None
     assert result["n_checked"] == counts[1] + counts[2] == result["n"] - counts[0]
-    assert result["p_hat"][0] == pytest.approx(counts[0] / result["n"])
-    assert result["p_hat"][1] == pytest.approx(counts[1] / result["n_checked"])
-    assert result["p_hat"][1] + result["p_hat"][2] == pytest.approx(1)
+    assert result["views"][0]["p_hat"][0] == pytest.approx(counts[0] / result["n"])
+    assert result["views"][0]["p_hat"][1] == pytest.approx(counts[1] / result["n_checked"])
+    assert result["views"][0]["p_hat"][1] + result["views"][0]["p_hat"][2] == pytest.approx(1)
 
 
 def test_no_patch_when_blocked_or_lambda_view():
     s = Session(Program(TOY), View("x", ["x"], float, bins=[2, 5]), seed=0).sample(100)
     with pytest.raises(PatchError, match="no expression source"):
         session_patch(s)
+
+
+CORRELATED = """\
+class Car: pass
+ego = new Car
+d = Uniform(1, 2, 3)
+x = Range(0, 10) * d / 3
+"""
+
+
+def test_two_view_patch_gives_both_marginals():
+    d = View.from_spec({"name": "d", "bindings": [{"name": "d", "expr": "d"}],
+                        "expr": "d", "values": ["1", "2", "3"]})
+    x = View.from_spec({"name": "x", "bindings": [{"name": "x", "expr": "x"}],
+                        "expr": "x", "bins": [2, 5]})
+    s = Session(Program(CORRELATED), [d, x], seed=3).sample(4000)
+    assert s.labels[2] == "1 | ≥ 5" and s.counts[2] == 0  # x < 10/3 when d = 1
+    s.set_nu([0.5, 0.25, 0.25], "d")
+    s.set_nu([0.3, 0.4, 0.3], "x")
+    block = session_patch(s)["block"]
+    assert "Jeffrey update for views 'd', 'x'" in block
+    assert "def __dmp_view_d(d):" in block and "def __dmp_view_x(x):" in block
+    assert "require not (__dmp_view_d((d)) == 2 and 2 <= __dmp_view_x((x)) < 5) or __dmp_u <" in block
+    assert f"require not (__dmp_view_d((d)) == 1 and __dmp_view_x((x)) >= 5) or __dmp_u < {1 / s.M:.6g}" \
+        "  # 1 | ≥ 5: no samples, so ŵ = 1" in block
+    assert "(1 other combination has no samples" in block
+
+    result, _ = validate(s, 4000)
+    rd, rx = result["views"]
+    assert (rd["view"], rx["view"]) == ("d", "x")
+    assert rd["nu_in_ci"] == [True, True, True] and rx["nu_in_ci"] == [True, True, True]
+    assert result["n_checked"] == result["n"]  # P′ can't make (1, ≥ 5) either
+    assert sum(rd["counts"]) == sum(rx["counts"]) == result["n"]
+    assert result["mean_iters"] == pytest.approx(result["predicted_iters"], rel=0.1)

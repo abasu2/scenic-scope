@@ -130,3 +130,65 @@ def test_wilson():
     assert hi[2] == pytest.approx(1)
     lo, hi = estimate.wilson(np.array([3]), 0)
     assert (lo[0], hi[0]) == (0, 1)
+
+
+class TestJointNu:
+    """The joint ν for several views (notes, "Multiple Views")."""
+
+    @staticmethod
+    def kl(p, q):
+        p, q = np.asarray(p), np.asarray(q)
+        s = p > 0
+        return float((p[s] * np.log(p[s] / q[s])).sum())
+
+    def test_one_view_is_its_nu(self):
+        q = np.array([0.2, 0.3, 0.5, 0.0])
+        nu = np.array([0.5, 0.25, 0.25, 0.0])
+        assert jeffrey.joint_nu(q, (4,), [nu]) == pytest.approx(nu)
+        assert jeffrey.joint_nu(q, (4,), [[0.5, 0, 0, 0.5]]) is None
+
+    def test_own_marginals_give_q_back(self):
+        # GetPut: leaving every view's ν at f_i#μ̂ changes nothing.
+        rng = np.random.default_rng(1)
+        q = rng.random(12) * (rng.random(12) > 0.3)
+        q /= q.sum()
+        p = jeffrey.joint_nu(q, (3, 4), jeffrey.marginals_of(q, (3, 4)))
+        assert p == pytest.approx(q, abs=1e-12)
+
+    @pytest.mark.parametrize("seed", range(5))
+    def test_marginals_support_and_least_kl(self, seed):
+        rng = np.random.default_rng(seed)
+        shape = (3, 2, 4)
+        q = rng.random(24) * (rng.random(24) > 0.4)
+        q /= q.sum()
+        target = rng.random(24) * (q > 0)
+        target /= target.sum()
+        marginals = jeffrey.marginals_of(target, shape)
+        p = jeffrey.joint_nu(q, shape, marginals)
+        for m, t in zip(jeffrey.marginals_of(p, shape), marginals):
+            assert m == pytest.approx(t, abs=1e-9)
+        assert np.all(p[q == 0] == 0)
+        # Any other distribution on supp(q) with these marginals is farther from q.
+        for _ in range(10):
+            start = rng.random(24) * (q > 0)
+            other, _r = jeffrey.ipf(start, shape, marginals, tol=1e-12)
+            assert self.kl(other, q) >= self.kl(p, q) - 1e-9
+
+    def test_boundary_solution_is_exact(self):
+        # Cells (0, 0), (0, 1), (1, 1). Both marginals (1/2, 1/2) force (0, 1) to 0,
+        # where plain IPF only creeps towards it.
+        q = np.array([1, 1, 0, 1]) / 3
+        _p, r = jeffrey.ipf(q, (2, 2), [[0.5, 0.5], [0.5, 0.5]], max_iter=1000)
+        assert r > 1e-5
+        assert jeffrey.feasible_support(q, (2, 2), [[0.5, 0.5], [0.5, 0.5]]).tolist() == [
+            True, False, False, True,
+        ]
+        p = jeffrey.joint_nu(q, (2, 2), [[0.5, 0.5], [0.5, 0.5]])
+        assert p == pytest.approx([0.5, 0, 0, 0.5], abs=1e-9)
+
+    def test_infeasible_marginals(self):
+        # P forces f1 = f2, so ν1 and ν2 must agree.
+        q = np.array([0.4, 0.0, 0.0, 0.6])
+        assert jeffrey.feasible_support(q, (2, 2), [[0.3, 0.7], [0.4, 0.6]]) is None
+        assert jeffrey.joint_nu(q, (2, 2), [[0.3, 0.7], [0.4, 0.6]]) is None
+        assert jeffrey.joint_nu(q, (2, 2), [[0.3, 0.7], [0.3, 0.7]]) == pytest.approx([0.3, 0, 0, 0.7])

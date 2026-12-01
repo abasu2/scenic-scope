@@ -79,3 +79,128 @@ def uniform(supported: ArrayLike) -> np.ndarray:
     """The uniform distribution over the supported view values."""
     supported = np.asarray(supported, dtype=bool)
     return supported / supported.sum()
+
+
+# --- several views: the joint nu with given marginals ---
+
+
+def marginals_of(p: ArrayLike, shape: tuple[int, ...]) -> list[np.ndarray]:
+    """The marginal of each axis of a joint distribution over the flattened grid `shape`."""
+    t = np.asarray(p, dtype=float).reshape(shape)
+    k = len(shape)
+    return [t.sum(axis=tuple(j for j in range(k) if j != i)) for i in range(k)]
+
+
+def ipf(
+    q: ArrayLike,
+    shape: tuple[int, ...],
+    marginals: list[ArrayLike],
+    *,
+    tol: float = 1e-10,
+    max_iter: int = 5000,
+) -> tuple[np.ndarray, float]:
+    """Iterative proportional fitting of q to the given marginals.
+
+    q is a distribution over the flattened (C-order) grid Y_1 x ... x Y_k of
+    `shape`, and marginals[i] is the desired distribution of the i-th
+    coordinate. Each sweep rescales the table along every axis in turn so that
+    axis matches its marginal. Cells where q is 0 stay 0, so supp(p) is within
+    supp(q). When some p with these marginals and supp(p) within supp(q)
+    exists, the iterates converge to the one minimizing KL(p || q).
+
+    Returns (p, residual): p flattened, and the largest L1 distance between a
+    marginal of p and its target. Stops once residual <= tol or after max_iter
+    sweeps. Starting from a previous p continues the same iteration.
+    """
+    shape = tuple(int(s) for s in shape)
+    targets = [np.asarray(m, dtype=float) for m in marginals]
+    k = len(shape)
+    p = np.asarray(q, dtype=float).reshape(shape)
+    p = p / p.sum()
+
+    def residual() -> float:
+        return max(float(np.abs(m - t).sum()) for m, t in zip(marginals_of(p, shape), targets))
+
+    r = residual()
+    for _ in range(max_iter):
+        if r <= tol:
+            break
+        for i, t in enumerate(targets):
+            m = p.sum(axis=tuple(j for j in range(k) if j != i))
+            ratio = np.divide(t, m, out=np.zeros_like(t), where=m > 0)
+            p = p * ratio.reshape([-1 if j == i else 1 for j in range(k)])
+        r = residual()
+    return p.ravel(), r
+
+
+def feasible_support(
+    q: ArrayLike, shape: tuple[int, ...], marginals: list[ArrayLike]
+) -> np.ndarray | None:
+    """The cells some distribution with these marginals and support within supp(q) can make positive.
+
+    Returns a boolean mask over the grid, or None if no such distribution
+    exists. One linear program decides both. Its variables are p_c >= 0 and
+    0 <= t_c <= p_c, t_c <= 1, for each cell c where q > 0, and a scale
+    s >= 1, constrained by "p's marginals are s times the targets". It is
+    feasible exactly when the targets are. Scaling p up costs nothing, so
+    maximizing sum t_c reaches t_c = 1 on every cell that can be positive in
+    some solution (they all are at once in a mixture of solutions) and 0 on
+    the cells every solution leaves empty.
+    """
+    from scipy.optimize import linprog
+    from scipy.sparse import coo_matrix, hstack, identity
+
+    shape = tuple(int(x) for x in shape)
+    q = np.asarray(q, dtype=float)
+    cells = np.flatnonzero(q > 0)
+    C = len(cells)
+    coords = np.unravel_index(cells, shape)
+    offsets = np.concatenate([[0], np.cumsum(shape)[:-1]])
+    rows = np.concatenate([off + c for off, c in zip(offsets, coords)])
+    cols = np.tile(np.arange(C), len(shape))
+    A = coo_matrix((np.ones(len(rows)), (rows, cols)), shape=(sum(shape), C))
+    b = np.concatenate([np.asarray(m, dtype=float) for m in marginals]).reshape(-1, 1)
+    # Variables [p, t, s]: A p - b s = 0, and t - p <= 0.
+    A_eq = hstack([A, coo_matrix((sum(shape), C)), coo_matrix(-b)])
+    A_ub = hstack([-identity(C), identity(C), coo_matrix((C, 1))])
+    cost = np.concatenate([np.zeros(C), -np.ones(C), [0.0]])
+    bounds = [(0, None)] * C + [(0, 1)] * C + [(1, None)]
+    res = linprog(cost, A_ub=A_ub, b_ub=np.zeros(C), A_eq=A_eq, b_eq=np.zeros(sum(shape)),
+                  bounds=bounds, method="highs")
+    if res.status != 0:
+        return None
+    mask = np.zeros(q.shape, dtype=bool)
+    mask[cells] = res.x[C : 2 * C] > 0.5
+    return mask
+
+
+def joint_nu(
+    q: ArrayLike,
+    shape: tuple[int, ...],
+    marginals: list[ArrayLike],
+    *,
+    tol: float = 1e-10,
+    max_iter: int = 5000,
+) -> np.ndarray | None:
+    """The nu over the grid with these marginals that minimizes KL(nu || q), or None if none exists.
+
+    With one view this is the marginal itself. Otherwise IPF runs briefly. If
+    it hasn't converged, an LP (feasible_support) decides whether the
+    marginals are feasible on supp(q) at all, and if they are, which cells of
+    supp(q) every solution must leave empty. The KL minimizer then lies on
+    that boundary, where IPF converges only like 1/t; restricted to the cells
+    that can be positive it converges quickly to the same minimizer.
+    """
+    shape = tuple(int(s) for s in shape)
+    q = np.asarray(q, dtype=float)
+    if len(shape) == 1:
+        nu = np.asarray(marginals[0], dtype=float)
+        return None if np.any((nu > 0) & (q <= 0)) else nu.copy()
+    p, r = ipf(q, shape, marginals, tol=tol, max_iter=100)
+    if r <= tol:
+        return p
+    mask = feasible_support(q, shape, marginals)
+    if mask is None:
+        return None
+    p, r = ipf(np.where(mask, q, 0), shape, marginals, tol=tol, max_iter=max_iter)
+    return p

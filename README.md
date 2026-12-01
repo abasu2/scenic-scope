@@ -66,6 +66,8 @@ Your program appears in the editor on the left. From there:
 4. **Open the P′ tab.** It shows your program edited so that the view has your distribution. **Copy** or **Download** gives you
    the patched program, and **Check P′** samples it to confirm the result.
 
+To give several views their own distributions in one patch, see [editing several views at once](#editing-several-views-at-once).
+
 Click a bar to see example scenes with that value. Edits in the editor are not written back to your `.scenic` file.
 
 You can save and load your program, views, and edited distribution as `.json` files using **Save…** and **Load…** 
@@ -86,6 +88,15 @@ needs, such as `gap = distance from ego to ped`. Then write the view as a Python
 `"close" if gap < 3 else "far"`. 
 
     You can use `isclose`, `deg`, `sqrt` and other `math` functions in your view.
+
+### Editing several views at once
+
+Check **edit $\nu$** on more than one view to give each of them its own distribution in the same patch. Views you leave unchecked
+are previews, and their distributions are free to change.
+
+Note that the views' distributions must be compatible. scenic-scope only reweights combinations of values that appear in
+the program's samples. If those combinations can't produce every distribution you asked for, scenic-scope says so and
+can't write the patched program until you change one of them.
 
 ## Command-line arguments
 

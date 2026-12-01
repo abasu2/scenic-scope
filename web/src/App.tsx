@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { connect } from "./api";
-import { NuCard } from "./components/NuChart";
+import { NuCards } from "./components/NuChart";
 import { PreviewCard } from "./components/PreviewChart";
 import { ProgramPane } from "./components/ProgramPane";
 import { MathText } from "./components/Math";
@@ -21,7 +21,7 @@ export function App() {
         <ProgramPane />
         <div className="side">
           <ViewsPanel />
-          <NuCard />
+          <NuCards />
           <PreviewCard />
           <ValidationPanel />
           <SceneGallery />

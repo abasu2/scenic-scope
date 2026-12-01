@@ -30,7 +30,7 @@ def test_spec_view_matches_lambda_view():
     a = Session(program, lam, seed=4).sample(1000)
     b = Session(program, View.from_spec(BRAKE_SPEC), seed=4).sample(1000)
     assert np.array_equal(a.y_idx, b.y_idx)
-    assert b.view.spec["expr"] == BRAKE_SPEC["expr"]
+    assert b.views[0].spec["expr"] == BRAKE_SPEC["expr"]
 
 
 def test_values_are_parsed_as_literals():

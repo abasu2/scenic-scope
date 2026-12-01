@@ -2,13 +2,14 @@ import { useState } from "react";
 import { api } from "../api";
 import { int, niceMax, pct, sig } from "../lib/format";
 import { attempt, useStore } from "../store";
+import type { ValidationView } from "../types";
 import { PAD, W, Whisker, XLabel, YAxis } from "./chart";
 import { M } from "./Math";
 import { tip } from "./Tip";
 
 const PH = 130;
 
-/** Sample P′ itself and compare f#μ̂_{P′} with ν, and its cost with the prediction. */
+/** Sample P′ itself and compare each edited view's f#μ̂_{P′} with its ν, and the cost with the prediction. */
 export function ValidationPanel() {
   const est = useStore((s) => s.est);
   const validation = useStore((s) => s.validation);
@@ -18,13 +19,16 @@ export function ValidationPanel() {
 
   const running = job?.running ?? false;
   const checking = running && job?.kind === "validate";
-  const blocked = est.blocked.length > 0;
+  const blocked = est.blocked.length > 0 || est.infeasible;
   const stale =
     validation !== null &&
-    (validation.view !== est.view ||
-      validation.nu.length !== est.nu.length ||
-      validation.nu.some((x, i) => Math.abs(x - est.nu[i]) > 1e-9));
-  const allIn = validation?.nu_in_ci.every((x) => x !== false);
+    (validation.views.map((v) => v.view).join("\u0000") !== est.views.join("\u0000") ||
+      validation.views.some((v, j) => {
+        const nu = est.marginals[j].nu;
+        return v.nu.length !== nu.length || v.nu.some((x, i) => Math.abs(x - nu[i]) > 1e-9);
+      }));
+  const allIn = validation?.views.every((v) => v.nu_in_ci.every((x) => x !== false));
+  const several = (validation?.views.length ?? 0) > 1;
   const unchecked = validation ? validation.n - validation.n_checked : 0;
 
   return (
@@ -44,7 +48,7 @@ export function ValidationPanel() {
             {...tip(
               blocked ? (
                 <>
-                  <M tex="\nu" /> is blocked
+                  <M tex="\nu" /> {est.infeasible ? "is infeasible" : "is blocked"}
                 </>
               ) : (
                 <>
@@ -75,7 +79,7 @@ export function ValidationPanel() {
         <>
           {stale && !checking && (
             <div className="banner">
-              <M tex="\nu" /> or the view changed since this check. Check again.
+              <M tex="\nu" /> or the views changed since this check. Check again.
             </div>
           )}
           <div className="readout">
@@ -94,14 +98,15 @@ export function ValidationPanel() {
                 className="muted"
                 {...tip(
                   <>
-                    Values with no samples in <M tex="P" /> have <M tex="\hat w = 1" />, so <M tex="P'" /> makes them at
-                    about their rate in <M tex="P" />. They aren't checked: <M tex="\nu" /> is compared with{" "}
-                    <M tex="P'" />
-                    's scenes among the other values.
+                    {several ? "Combinations" : "Values"} with no samples in <M tex="P" /> have{" "}
+                    <M tex="\hat w = 1" />, so <M tex="P'" /> makes them at about their rate in <M tex="P" />. They aren't
+                    checked: <M tex="\nu" /> is compared with <M tex="P'" />
+                    's scenes among the other {several ? "combinations" : "values"}.
                   </>,
                 )}
               >
-                {int(unchecked)} {unchecked === 1 ? "scene" : "scenes"} with unsampled values, not checked
+                {int(unchecked)} {unchecked === 1 ? "scene" : "scenes"} with unsampled{" "}
+                {several ? "combinations" : "values"}, not checked
               </span>
             )}
           </div>
@@ -113,15 +118,23 @@ export function ValidationPanel() {
               <M tex="f_\#\hat\mu_{P'}" /> with 95% CI
             </span>
           </div>
-          <ValidationChart />
+          {validation.views.map((v) => (
+            <div key={v.view}>
+              {several && (
+                <div className="field-label">
+                  <code>{v.view}</code>
+                </div>
+              )}
+              <ValidationChart v={v} nChecked={validation.n_checked} n={validation.n} />
+            </div>
+          ))}
         </>
       )}
     </section>
   );
 }
 
-function ValidationChart() {
-  const v = useStore((s) => s.validation)!;
+function ValidationChart({ v, nChecked, n }: { v: ValidationView; nChecked: number; n: number }) {
   const K = v.labels.length;
   const rotate = K > 12;
   const H = PAD.t + PH + (rotate ? 52 : 24);
@@ -144,12 +157,12 @@ function ValidationChart() {
               v.checked[k] ? (
                 <>
                   {label}: <M tex="\nu =" /> {pct(v.nu[k])}, <M tex="f_\#\hat\mu_{P'} =" /> {pct(v.p_hat[k])} {ci} (
-                  {v.counts[k]} of {v.n_checked}
-                  {v.n_checked < v.n ? " scenes with sampled values" : ""})
+                  {v.counts[k]} of {nChecked}
+                  {nChecked < n ? " checked scenes" : ""})
                 </>
               ) : (
                 <>
-                  {label}: no samples in <M tex="P" />, so not checked. <M tex="P'" /> made {v.counts[k]} of {v.n} scenes
+                  {label}: no samples in <M tex="P" />, so not checked. <M tex="P'" /> made {v.counts[k]} of {n} scenes
                   ({pct(v.p_hat[k])}) {ci}
                 </>
               ),

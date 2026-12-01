@@ -3,6 +3,7 @@
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
@@ -33,7 +34,7 @@ def client():
 @pytest.fixture
 def sampled(client):
     assert client.post("/api/program/open", json={"path": str(PEDESTRIAN)}).status_code == 200
-    r = client.post("/api/views", json={"views": [BRAKE_SPEC, D_SPEC], "f": "brake", "preview": "d"})
+    r = client.post("/api/views", json={"views": [BRAKE_SPEC, D_SPEC], "edited": ["brake"], "preview": "d"})
     assert r.status_code == 200, r.text
     r = client.post("/api/sample", json={"n": 3000})
     assert r.status_code == 200, r.text
@@ -51,14 +52,17 @@ def test_websocket_sends_everything_on_connect(sampled):
 def test_sample_edit_patch_validate(sampled):
     c = sampled
     state = c.get("/api/state").json()["state"]["state"]
-    assert state["n"] == 3000 and state["labels"] == ["brake", "continue"]
+    assert state["n"] == 3000 and state["views"] == ["brake"]
+    assert state["marginals"][0]["labels"] == ["brake", "continue"]
     assert state["previews"][0]["name"] == "d"
     assert not state["nu_edited"]
 
     assert c.put("/api/nu", json={"nu": [0.5, 0.5]}).status_code == 200
     state = c.get("/api/state").json()["state"]["state"]
-    assert state["nu"] == pytest.approx([0.5, 0.5]) and state["nu_edited"]
-    assert state["M"] == pytest.approx(0.5 / state["p_hat"][0])
+    (brake,) = state["marginals"]
+    assert brake["nu"] == pytest.approx([0.5, 0.5]) and brake["nu_edited"]
+    assert state["joint"]["nu"] == pytest.approx([0.5, 0.5])
+    assert state["M"] == pytest.approx(0.5 / brake["p_hat"][0])
 
     patch = c.get("/api/patch").json()
     assert "__dmp_view_brake" in patch["block"]
@@ -71,10 +75,10 @@ def test_sample_edit_patch_validate(sampled):
     assert c.post("/api/validate", json={"n": 2000}).status_code == 200
     assert wait(c)["error"] is None
     v = c.get("/api/state").json()["validation"]["validation"]
-    assert v["n"] == 2000 and v["nu_in_ci"] == [True, True]
+    assert v["n"] == 2000 and v["views"][0]["nu_in_ci"] == [True, True]
     assert "y_idx" not in v and "source" not in v
 
-    # Scenes from P′ are classified by f.
+    # Scenes from P′ are classified by the edited views.
     r = c.get("/api/scenes", params={"source": "pprime", "view": "brake", "value": 0, "count": 3}).json()
     assert len(r["scenes"]) == 3
     assert all(s["values"] == {"brake": "brake"} for s in r["scenes"])
@@ -97,7 +101,7 @@ def test_reclassify_without_resampling(sampled):
     session = c.app.state.dmp.session
     scenes = list(session.samples.scenes)
     stricter = {**BRAKE_SPEC, "expr": '"brake" if d <= 1 and isclose(c, deg(90)) else "continue"'}
-    r = c.post("/api/views", json={"views": [stricter, D_SPEC], "f": "brake"})
+    r = c.post("/api/views", json={"views": [stricter, D_SPEC], "edited": ["brake"]})
     assert r.json()["resampling"] is False
     assert r.json()["views"][0]["expr"] == stricter["expr"]
     assert session.samples.scenes == scenes
@@ -111,7 +115,7 @@ def test_new_binding_resamples(sampled):
     c = sampled
     gap = {"name": "gap", "bindings": [{"name": "g", "expr": "distance from ego to ped"}],
            "expr": "g", "bins": [2, 3, 4]}
-    r = c.post("/api/views", json={"views": [BRAKE_SPEC, D_SPEC, gap], "f": "brake"})
+    r = c.post("/api/views", json={"views": [BRAKE_SPEC, D_SPEC, gap], "edited": ["brake"]})
     assert r.json()["resampling"] is True
     assert wait(c)["error"] is None
     state = c.get("/api/state").json()["state"]["state"]
@@ -181,10 +185,66 @@ def test_workspace_round_trip(sampled, tmp_path):
         after = fresh.get("/api/state").json()
     assert after["workspace"]["workspace"]["program"]["path"] == str(PEDESTRIAN.resolve())
     state = after["state"]["state"]
+    assert after["workspace"]["workspace"]["edited"] == ["brake"]
     assert state["n"] == before["n"]
-    assert state["p_hat"] == before["p_hat"]
-    assert state["nu"] == pytest.approx(before["nu"])
+    assert state["joint"]["p_hat"] == before["joint"]["p_hat"]
+    assert state["marginals"][0]["nu"] == pytest.approx(before["marginals"][0]["nu"])
     assert state["preview_name"] == "d"
+
+
+def test_version_1_workspace_loads(client):
+    """Version 1 workspaces name one edited view as "f"."""
+    data = {"version": 1, "program": {"source": PEDESTRIAN.read_text(), "path": str(PEDESTRIAN)},
+            "views": [BRAKE_SPEC, D_SPEC], "f": "d", "preview": "brake", "seed": 0, "n": 200,
+            "nu": {"d": {"1": 0.5, "2": 0.25, "3": 0.25}}}
+    assert client.post("/api/workspace/load", json={"workspace": data}).status_code == 200
+    assert wait(client)["error"] is None
+    after = client.get("/api/state").json()
+    assert after["workspace"]["workspace"]["edited"] == ["d"]
+    state = after["state"]["state"]
+    assert state["views"] == ["d"] and state["preview_name"] == "brake"
+    assert state["marginals"][0]["nu"] == pytest.approx([0.5, 0.25, 0.25])
+    assert client.get("/api/workspace").json()["version"] == 2
+
+
+def test_two_edited_views(sampled):
+    c = sampled
+    r = c.post("/api/views", json={"views": [BRAKE_SPEC, D_SPEC], "edited": ["brake", "d"]})
+    assert r.status_code == 200 and r.json()["edited"] == ["brake", "d"]
+    assert r.json()["preview"] is None and r.json()["resampling"] is False
+    state = c.get("/api/state").json()["state"]["state"]
+    assert state["views"] == ["brake", "d"] and state["previews"] == []
+    assert state["joint"]["shape"] == [2, 3] and state["M"] == pytest.approx(1)
+
+    # With two views, ν needs the view's name.
+    assert c.put("/api/nu", json={"nu": [0.5, 0.5]}).status_code == 400
+    assert c.put("/api/nu", json={"view": "brake", "nu": [0.5, 0.5]}).status_code == 200
+    assert c.put("/api/nu", json={"view": "d", "nu": [0.3, 0.3, 0.4]}).status_code == 200
+    state = c.get("/api/state").json()["state"]["state"]
+    assert not state["infeasible"] and state["M"] > 1
+    joint = np.array(state["joint"]["nu"]).reshape(2, 3)
+    assert joint.sum(axis=1) == pytest.approx([0.5, 0.5])
+    assert joint.sum(axis=0) == pytest.approx([0.3, 0.3, 0.4])
+    assert joint[0, 2] == 0  # P never brakes for a pedestrian 3 away
+
+    patch = c.get("/api/patch").json()
+    assert patch["views"] == ["brake", "d"]
+    assert "== 'brake' and __dmp_view_d((d)) == 2) or __dmp_u <" in patch["block"]
+    assert "# brake | 3: no samples, so ŵ = 1" in patch["block"]
+
+    # Braking half the time needs the pedestrian within 2 at least half the time.
+    trial = c.post("/api/patch/preview", json={"nus": {"d": [0.2, 0.2, 0.6]}})
+    assert trial.status_code == 400 and "no distribution" in trial.json()["error"]["message"]
+    assert c.put("/api/nu", json={"view": "d", "nu": [0.2, 0.2, 0.6]}).status_code == 200
+    state = c.get("/api/state").json()["state"]["state"]
+    assert state["infeasible"] and state["M"] is None and state["joint"]["nu"] is None
+    assert c.get("/api/patch").status_code == 400
+    assert c.post("/api/validate", json={"n": 100}).status_code == 400
+
+    # Resetting every view's ν gives back P.
+    assert c.post("/api/nu/reset").status_code == 200
+    state = c.get("/api/state").json()["state"]["state"]
+    assert state["M"] == pytest.approx(1) and not state["nu_edited"]
 
 
 def test_detect_values(sampled):
