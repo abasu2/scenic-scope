@@ -3,7 +3,7 @@ import { api } from "../api";
 import { int, niceMax, pct, sig } from "../lib/format";
 import { attempt, useStore } from "../store";
 import type { ValidationView } from "../types";
-import { PAD, W, Whisker, XLabel, YAxis } from "./chart";
+import { PAD, rotateLabels, useChartWidth, Whisker, XLabel, YAxis } from "./chart";
 import { M } from "./Math";
 import { tip } from "./Tip";
 
@@ -135,16 +135,17 @@ export function ValidationPanel() {
 }
 
 function ValidationChart({ v, nChecked, n }: { v: ValidationView; nChecked: number; n: number }) {
+  const [chartRef, W] = useChartWidth();
   const K = v.labels.length;
-  const rotate = K > 12;
+  const rotate = rotateLabels(K, W);
   const H = PAD.t + PH + (rotate ? 52 : 24);
   const bw = (W - PAD.l - PAD.r) / K;
   const ymax = niceMax(Math.max(...v.ci_hi, ...v.nu) * 1.1);
   const base = PAD.t + PH;
   const yOf = (p: number) => PAD.t + PH * (1 - Math.min(p, ymax) / ymax);
   return (
-    <svg className="chart-svg" viewBox={`0 0 ${W} ${H}`}>
-      <YAxis ymax={ymax} top={PAD.t} height={PH} />
+    <svg ref={chartRef} className="chart-svg" viewBox={`0 0 ${W} ${H}`}>
+      <YAxis ymax={ymax} top={PAD.t} height={PH} width={W} />
       {v.labels.map((label, k) => {
         const cx = PAD.l + bw * (k + 0.5);
         const w = bw * 0.6;

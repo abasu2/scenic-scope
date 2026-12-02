@@ -3,7 +3,7 @@ import { nEff, previewAfter } from "../lib/jeffrey";
 import { int, niceMax, pct } from "../lib/format";
 import { currentReadout } from "../lib/readout";
 import { attempt, setStore, useStore } from "../store";
-import { PAD, W, XLabel, YAxis } from "./chart";
+import { PAD, rotateLabels, useChartWidth, XLabel, YAxis } from "./chart";
 import { M } from "./Math";
 import { tip } from "./Tip";
 
@@ -14,6 +14,7 @@ export function PreviewCard() {
   const est = useStore((s) => s.est);
   const localNu = useStore((s) => s.localNu);
   const selection = useStore((s) => s.selection);
+  const [chartRef, W] = useChartWidth();
   if (!est || est.previews.length === 0) return null;
   const preview = est.previews.find((p) => p.name === est.preview_name) ?? est.previews[0];
   // Reweighting by the joint view's ŵ, for the ν's on screen (locked edits rescaled to sum to 1).
@@ -25,7 +26,7 @@ export function PreviewCard() {
   const neff = ro ? nEff(ro.nu, est.joint.p_hat, est.n) : null;
 
   const K = preview.labels.length;
-  const rotate = K > 12;
+  const rotate = rotateLabels(K, W);
   const H = PAD.t + PH + (rotate ? 52 : 24);
   const bw = (W - PAD.l - PAD.r) / K;
   const ymax = niceMax(Math.max(...before, ...(after ?? [0])) * 1.1);
@@ -73,8 +74,8 @@ export function PreviewCard() {
           <M tex="g_\#\hat\mu'" /> (cached scenes reweighted by <M tex="\hat w" />)
         </span>
       </div>
-      <svg className="chart-svg" viewBox={`0 0 ${W} ${H}`}>
-        <YAxis ymax={ymax} top={PAD.t} height={PH} />
+      <svg ref={chartRef} className="chart-svg" viewBox={`0 0 ${W} ${H}`}>
+        <YAxis ymax={ymax} top={PAD.t} height={PH} width={W} />
         {preview.labels.map((label, k) => {
           const cx = PAD.l + bw * (k + 0.5);
           const w = bw * 0.38;

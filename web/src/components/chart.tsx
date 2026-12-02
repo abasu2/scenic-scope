@@ -1,18 +1,43 @@
-import type { ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { pct } from "../lib/format";
 
-export const W = 640;
+/** The narrowest a chart is drawn; in a narrower container it is scaled down to fit. */
+export const MIN_W = 640;
 export const PAD = { l: 46, r: 10, t: 12 };
 
+/**
+ * The width to draw a chart at: its container's width in CSS pixels, so that one SVG unit is one pixel and the
+ * chart's text and bar heights match the rest of the UI however wide the screen is. Attach the ref to an element
+ * whose width is the chart's.
+ */
+export function useChartWidth() {
+  const [width, setWidth] = useState(MIN_W);
+  const ref = useCallback((el: Element | null) => {
+    if (!el) return;
+    const update = () => setWidth(Math.max(MIN_W, el.getBoundingClientRect().width));
+    // Measuring now, during the commit, sizes the chart before its first paint.
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
+
+/** Whether K columns are too narrow for horizontal x labels: narrower than 12 columns of a MIN_W chart. */
+export function rotateLabels(K: number, width: number) {
+  return (width - PAD.l - PAD.r) / K < (MIN_W - PAD.l - PAD.r) / 12;
+}
+
 /** Horizontal grid lines and percentage ticks at 0, ymax/2 and ymax. */
-export function YAxis({ ymax, top, height }: { ymax: number; top: number; height: number }) {
+export function YAxis({ ymax, top, height, width }: { ymax: number; top: number; height: number; width: number }) {
   return (
     <g>
       {[0, 0.5, 1].map((f) => {
         const y = top + height * (1 - f);
         return (
           <g key={f}>
-            <line x1={PAD.l} x2={W - PAD.r} y1={y} y2={y} className={f === 0 ? "axis" : "grid"} />
+            <line x1={PAD.l} x2={width - PAD.r} y1={y} y2={y} className={f === 0 ? "axis" : "grid"} />
             <text x={PAD.l - 6} y={y + 4} textAnchor="end" className="muted">
               {pct(ymax * f, ymax * f < 0.1 && f > 0 ? 1 : 0)}
             </text>

@@ -6,7 +6,7 @@ import { currentReadout, rawNu, type ShownReadout } from "../lib/readout";
 import { texText } from "../lib/tex";
 import { attempt, setStore, useStore } from "../store";
 import type { Estimates, Marginal } from "../types";
-import { Hatch, PAD, SvgMath, W, Whisker, XLabel, YAxis } from "./chart";
+import { Hatch, PAD, rotateLabels, SvgMath, useChartWidth, Whisker, XLabel, YAxis } from "./chart";
 import { JointCard, ReadoutLine } from "./JointCard";
 import { M } from "./Math";
 import { tip } from "./Tip";
@@ -321,9 +321,10 @@ function NuChart({
   const lastClick = useRef<{ k: number; t: number } | null>(null);
   const [editor, setEditor] = useState<{ k: number; text: string } | null>(null);
   const hatchId = useId().replace(/:/g, "") + "hatch";
+  const [chartRef, W] = useChartWidth();
 
   const K = m.labels.length;
-  const rows = K <= 12;
+  const rows = !rotateLabels(K, W);
   const H = PAD.t + PH + (rows ? (single ? 54 : 24) : 72);
   const bw = (W - PAD.l - PAD.r) / K;
   const ymax = drag.current?.active ? drag.current.ymax : niceMax(Math.max(...m.ci_hi, ...nu) * 1.1);
@@ -399,7 +400,7 @@ function NuChart({
   };
 
   return (
-    <div className="chart">
+    <div className="chart" ref={chartRef}>
       <svg
         ref={svgRef}
         className="chart-svg draggable"
@@ -410,7 +411,7 @@ function NuChart({
         onPointerCancel={onPointerUp}
       >
         <Hatch id={hatchId} />
-        <YAxis ymax={ymax} top={PAD.t} height={PH} />
+        <YAxis ymax={ymax} top={PAD.t} height={PH} width={W} />
         {m.labels.map((label, k) => {
           const cx = PAD.l + bw * (k + 0.5);
           const selected = selection?.view === m.view && selection.value === k;
