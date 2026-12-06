@@ -3,13 +3,14 @@ import { api } from "../api";
 import { int, iterations, niceMax, pct } from "../lib/format";
 import { attempt, useStore } from "../store";
 import type { ValidationView } from "../types";
-import { PAD, rotateLabels, useChartWidth, Whisker, XLabel, YAxis } from "./chart";
+import { PAD, plotHeight, rotateLabels, useChartWidth, Whisker, XLabel, YAxis } from "./chart";
 import { Hint } from "./Hint";
 import { M } from "./Math";
 import { NumberField } from "./NumberField";
 import { tip } from "./Tip";
 
-const PH = 130;
+/** The plot height of a chart up to 640 wide; a wider chart is taller in proportion (see plotHeight). */
+const BASE_PH = 130;
 
 /** Sample P′ itself and compare each edited view's f#μ̂_{P′} with its ν, and the cost with the prediction. */
 export function ValidationPanel() {
@@ -59,7 +60,7 @@ export function ValidationPanel() {
             aria-disabled={unedited || undefined}
             disabled={running || blocked}
             onClick={() => !unedited && n >= 10 && attempt(() => api.validate(n))}
-            {...(unedited ? tip(<>Set <M tex="\nu" /> first</>) : blocked ? tip("No patch for this ν") : {})}
+            {...(unedited ? tip(<>Edit <M tex="\nu" /> first</>) : blocked ? tip("No patch for this ν") : {})}
           >
             {checking ? "Checking…" : "Check"}
           </button>
@@ -135,6 +136,7 @@ export function ValidationPanel() {
 
 function ValidationChart({ v }: { v: ValidationView }) {
   const [chartRef, W] = useChartWidth();
+  const PH = plotHeight(BASE_PH, W);
   const K = v.labels.length;
   const rotate = rotateLabels(K, W);
   const H = PAD.t + PH + (rotate ? 52 : 24);

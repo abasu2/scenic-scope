@@ -34,6 +34,18 @@ export function rotateLabels(K: number, width: number) {
   return (width - PAD.l - PAD.r) / K < MIN_COL;
 }
 
+/** The width each chart's base plot height was designed for. */
+const BASE_W = 640;
+
+/**
+ * The plot height of a chart drawn `width` wide, given its height at BASE_W. A wider chart is taller in proportion,
+ * so bars keep their shape as when the whole chart was scaled to fit, while text stays at the UI's size. A narrower
+ * chart keeps the base height.
+ */
+export function plotHeight(basePH: number, width: number) {
+  return Math.round((basePH * Math.max(width, BASE_W)) / BASE_W);
+}
+
 /** Horizontal grid lines and percentage ticks at 0, ymax/2 and ymax. */
 export function YAxis({ ymax, top, height, width }: { ymax: number; top: number; height: number; width: number }) {
   return (

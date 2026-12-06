@@ -6,13 +6,14 @@ import { currentReadout, rawNu, type ShownReadout } from "../lib/readout";
 import { texText } from "../lib/tex";
 import { announce, attempt, markUnsaved, setStore, showProgramTab, useStore } from "../store";
 import type { Estimates, Marginal } from "../types";
-import { Hatch, PAD, rotateLabels, SvgMath, useChartWidth, Whisker, XLabel, YAxis } from "./chart";
+import { Hatch, PAD, plotHeight, rotateLabels, SvgMath, useChartWidth, Whisker, XLabel, YAxis } from "./chart";
 import { ResetIcon, UndoIcon } from "./Icons";
 import { JointCard, ReadoutLine } from "./JointCard";
 import { M } from "./Math";
 import { refreshTip, tip } from "./Tip";
 
-const PH = 190;
+/** The plot height of a chart up to 640 wide; a wider chart is taller in proportion (see plotHeight). */
+const BASE_PH = 190;
 /** How far (px) a press must move up or down before it's a drag rather than a click. */
 const DRAG_THRESHOLD = 5;
 /** How long after the last arrow key a keyboard edit is sent to the server. */
@@ -346,6 +347,7 @@ function NuChart({
   const [focusedK, setFocusedK] = useState<number | null>(null);
   const hatchId = useId().replace(/:/g, "") + "hatch";
   const [chartRef, W] = useChartWidth();
+  const PH = plotHeight(BASE_PH, W);
 
   const K = m.labels.length;
   const rows = !rotateLabels(K, W);

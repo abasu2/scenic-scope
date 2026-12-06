@@ -3,18 +3,20 @@ import { nEff, previewAfter } from "../lib/jeffrey";
 import { int, niceMax, pct } from "../lib/format";
 import { currentReadout } from "../lib/readout";
 import { attempt, setStore, useStore } from "../store";
-import { PAD, rotateLabels, useChartWidth, XLabel, YAxis } from "./chart";
+import { PAD, plotHeight, rotateLabels, useChartWidth, XLabel, YAxis } from "./chart";
 import { Hint } from "./Hint";
 import { M } from "./Math";
 import { tip } from "./Tip";
 
-const PH = 120;
+/** The plot height of a chart up to 640 wide; a wider chart is taller in proportion (see plotHeight). */
+const BASE_PH = 120;
 
 /** How a second view g changes under μ̂′, recomputed live from the (f, g) count table while ν is dragged. */
 export function PreviewCard() {
   const est = useStore((s) => s.est);
   const localNu = useStore((s) => s.localNu);
   const [chartRef, W] = useChartWidth();
+  const PH = plotHeight(BASE_PH, W);
   if (!est || est.previews.length === 0) return null;
   const preview = est.previews.find((p) => p.name === est.preview_name) ?? est.previews[0];
   // Reweighting by the joint view's ŵ, for the ν's on screen (locked edits rescaled to sum to 1).
