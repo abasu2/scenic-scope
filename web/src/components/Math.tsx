@@ -1,21 +1,22 @@
 import katex from "katex";
 import "katex/dist/katex.min.css";
-import { splitMath } from "../lib/tex";
+import { speak, splitMath } from "../lib/tex";
 
 const rendered = new Map<string, string>();
 
 function render(tex: string): string {
   let html = rendered.get(tex);
   if (html === undefined) {
-    html = katex.renderToString(tex, { throwOnError: false, strict: "ignore" });
+    // HTML only: KaTeX's hidden MathML copy would put the TeX source into accessible names.
+    html = katex.renderToString(tex, { throwOnError: false, strict: "ignore", output: "html" });
     rendered.set(tex, html);
   }
   return html;
 }
 
-/** Inline math typeset by KaTeX: <M tex="f_\#\hat\mu" />. */
+/** Inline math typeset by KaTeX: <M tex="f_\#\hat\mu" />. Screen readers get it as plain text ("f#μ̂"). */
 export function M({ tex }: { tex: string }) {
-  return <span className="math" dangerouslySetInnerHTML={{ __html: render(tex) }} />;
+  return <span className="math" role="img" aria-label={speak(tex)} dangerouslySetInnerHTML={{ __html: render(tex) }} />;
 }
 
 /** Text from the server, with its Unicode math (ν, P′, …) typeset by KaTeX. */

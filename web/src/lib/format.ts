@@ -3,6 +3,9 @@ export const pct = (x: number, digits = 1) => `${(100 * x).toFixed(digits)}%`;
 /** x to 3 significant digits, without trailing zeros. */
 export const sig = (x: number, p = 3) => Number(x.toPrecision(p)).toString();
 
+/** "1 iteration", "2.49 iterations": x to 3 significant digits with the noun agreeing. */
+export const iterations = (x: number) => `${sig(x)} iteration${sig(x) === "1" ? "" : "s"}`;
+
 export const int = (x: number) => Math.round(x).toLocaleString();
 
 /** A round axis maximum at or above x, for probabilities. */

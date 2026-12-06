@@ -1,17 +1,86 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { niceBins } from "../lib/format";
-import { attempt, revealLine, setStore, useStore } from "../store";
+import { attempt, draftOf, freshKey, markUnsaved, revealLine, setStore, useStore } from "../store";
 import type { ViewErrorItem, ViewSpec } from "../types";
+import { Hint } from "./Hint";
+import { TrashIcon } from "./Icons";
 import { M, MathText } from "./Math";
 import { tip } from "./Tip";
 
-const EDIT_NU_TIP = (
+const VIEWS_HELP = (
   <>
-    Edit <M tex="\nu" /> on this view. Check several to give each its own <M tex="\nu" /> at once; unchecked views are
-    previews
+    <p>
+      A <b>view</b> sorts each scene into one of a few values, such as the distance from the car to the pedestrian
+      (2, 3 or 4 m) or whether the pedestrian is crossing. When you sample, its bars show how often each value occurs
+      in <M tex="P" />. You drag them to the distribution you want, and scenic-scope edits <M tex="P" /> into{" "}
+      <M tex="P'" /> to match.
+    </p>
+    <p>
+      A view has three parts: <b>bindings</b> measure things in a scene, <b>f</b> turns them into the view's value,
+      and <b>values</b> (or bins) lists what f can return.
+    </p>
+    <p>
+      Example: binding <code>d = distance from ego to ped</code>, then <code>f(d) = round(d)</code> with values{" "}
+      <code>2, 3, 4</code>.
+    </p>
+    <p>
+      Tick <b>
+        edit <M tex="\nu" />
+      </b>{" "}
+      on each view whose distribution you want to set. The others are previews: they show how <M tex="P'" /> changes
+      them.
+    </p>
   </>
 );
+
+const BINDINGS_HELP = (
+  <>
+    <p>
+      Each binding names a quantity measured in a sampled scene, written as a Scenic expression. It can use anything
+      the program defines, such as <code>ego</code> or <code>ped</code>.
+    </p>
+    <p>
+      Examples: <code>d = distance from ego to ped</code>, <code>h = ped.heading</code>.
+    </p>
+    <p>Add one binding per quantity f needs; f uses them by name.</p>
+  </>
+);
+
+const F_HELP = (
+  <>
+    <p>
+      f computes the view's value for one scene from the bindings, in Python. It should give one of a few values, so
+      round a number, compare it with a threshold, or test a condition.
+    </p>
+    <p>
+      Examples: <code>round(d)</code>, <code>d &lt; 5</code>, <code>"near" if d &lt; 5 else "far"</code>.
+    </p>
+    <p>
+      You can use abs, min, max, round, math functions such as sqrt, atan2 and isclose, and deg (degrees to radians,
+      like Scenic's <code>90 deg</code>).
+    </p>
+  </>
+);
+
+const VALUES_HELP = (
+  <>
+    <p>
+      <b>values</b>: every value f can return, separated by commas, e.g. <code>2, 3, 4</code> or{" "}
+      <code>True, False</code>. A value f returns that isn't listed is reported as an error.
+    </p>
+    <p>
+      <b>bins</b>: for a numeric f, increasing edges, e.g. <code>0, 5, 10</code>. The bars are then &lt; 0, [0, 5),
+      [5, 10) and ≥ 10.
+    </p>
+    <p>
+      <b>Detect</b> samples the program briefly and fills these in.
+    </p>
+  </>
+);
+
+/** A binding's name when it is left empty, shown as its placeholder: x, y, z, x4, … */
+const argName = (j: number) => ["x", "y", "z"][j] ?? `x${j + 1}`;
 
 function splitList(text: string): string[] {
   return text
@@ -30,7 +99,7 @@ function parseBins(text: string): number[] {
 function newView(existing: ViewSpec[]): ViewSpec {
   let i = existing.length + 1;
   while (existing.some((v) => v.name === `view${i}`)) i++;
-  return { name: `view${i}`, bindings: [{ name: "x", expr: "" }], expr: "x", values: [] };
+  return { name: `view${i}`, bindings: [{ name: "", expr: "" }], expr: "", values: [] };
 }
 
 /** Apply the draft views; the server reclassifies or resamples as needed. */
@@ -38,7 +107,8 @@ export async function applyViews(): Promise<boolean> {
   const { draft, workspace } = useStore.getState();
   const r = await attempt(() => api.setViews(draft.views, draft.edited, workspace?.preview ?? null));
   if (!r) return false;
-  setStore({ draft: { views: r.views, edited: r.edited }, draftDirty: false, viewErrors: [] });
+  setStore({ draft: draftOf(r.views, r.edited, draft), draftDirty: false, viewErrors: [] });
+  markUnsaved();
   return true;
 }
 
@@ -49,7 +119,8 @@ export function ViewsPanel() {
   const workspace = useStore((s) => s.workspace);
   const running = useStore((s) => s.job?.running ?? false);
 
-  const update = (views: ViewSpec[], edited = draft.edited) => setStore({ draft: { views, edited }, draftDirty: true });
+  const update = (views: ViewSpec[], edited = draft.edited, keys = draft.keys) =>
+    setStore({ draft: { views, edited, keys }, draftDirty: true });
 
   // The edited views in the views' order; with none named, the server edits the first view.
   const named = draft.views.map((v) => v.name).filter((n) => draft.edited.includes(n));
@@ -64,13 +135,15 @@ export function ViewsPanel() {
     }
     setStore({ draft: { ...draft, edited: next } });
     const r = await attempt(() => api.setViews(draft.views, next, workspace?.preview ?? null));
-    if (r) setStore({ draft: { views: r.views, edited: r.edited } });
-    else setStore({ draft });
+    if (r) {
+      setStore({ draft: draftOf(r.views, r.edited, draft) });
+      markUnsaved();
+    } else setStore({ draft });
   };
 
   const revert = () =>
     setStore({
-      draft: { views: workspace?.views ?? [], edited: workspace?.edited ?? [] },
+      draft: draftOf(workspace?.views ?? [], workspace?.edited ?? [], draft),
       draftDirty: false,
       viewErrors: [],
     });
@@ -78,16 +151,21 @@ export function ViewsPanel() {
   return (
     <section className="card">
       <div className="card-head">
-        <h2>Views</h2>
-        <button onClick={() => update([...draft.views, newView(draft.views)])} disabled={running}>
+        <h2>
+          <Hint tip={VIEWS_HELP}>Views</Hint>
+        </h2>
+        <button
+          id="add-view"
+          className={draft.views.length === 0 ? "primary" : ""}
+          onClick={() => update([...draft.views, newView(draft.views)], draft.edited, [...draft.keys, freshKey()])}
+          disabled={running}
+        >
           + Add view
         </button>
       </div>
       {draft.views.length === 0 && (
         <p className="muted">
-          A view f maps a scene to a finite set of values. Define one in P as{" "}
-          <code>param view_&lt;name&gt; = &lt;expression&gt;</code>, or add one here: bind names to Scenic
-          expressions, then write f as a Python expression over those names.
+          Add a view, or define one in the program as <code>param view_&lt;name&gt; = …</code>
         </p>
       )}
       {draft.views.map((spec, i) => {
@@ -108,24 +186,26 @@ export function ViewsPanel() {
           },
           onToggleEdited: (on: boolean) => toggleEdited(spec.name, on),
         };
+        const key = draft.keys[i] ?? `${i}`;
         return spec.source ? (
-          <SourceViewCard key={`src-${spec.name}`} {...common} />
+          <SourceViewCard key={key} {...common} />
         ) : (
           <ViewCard
-            key={i}
+            key={key}
             {...common}
             onRemove={() =>
               update(
                 draft.views.filter((_, j) => j !== i),
                 edited.filter((n) => n !== spec.name),
+                draft.keys.filter((_, j) => j !== i),
               )
             }
           />
         );
       })}
       {draftDirty && (
-        <div className="apply-bar">
-          <span className="muted">Views changed.</span>
+        <div className="apply-bar" role="status">
+          <span className="muted">Unapplied changes</span>
           <button className="primary" onClick={applyViews} disabled={running}>
             Apply
           </button>
@@ -150,7 +230,7 @@ interface CardProps {
 /** The "edit ν" checkbox of a view card. */
 function EditCheckbox({ isEdited, onlyEdited, disabled, onToggleEdited }: CardProps) {
   return (
-    <label className="radio" {...tip(onlyEdited ? <>{EDIT_NU_TIP}. At least one view is edited.</> : EDIT_NU_TIP)}>
+    <label className="radio" {...(onlyEdited ? tip("At least one view must be edited") : {})}>
       <input
         type="checkbox"
         checked={isEdited}
@@ -168,27 +248,22 @@ function EditCheckbox({ isEdited, onlyEdited, disabled, onToggleEdited }: CardPr
 function SourceViewCard(props: CardProps) {
   const { spec, isEdited, errors, disabled, onChange } = props;
   const messages = errors.map((e) => e.message);
-  const unset = spec.values === undefined && spec.bins === undefined;
   return (
     <div className={`view-card source${isEdited ? " is-f" : ""}${errors.length ? " has-error" : ""}`}>
       <div className="view-head">
         <span className="view-name static">{spec.name}</span>
+        <span className="tag">from P</span>
         {spec.line ? (
-          <button className="link" onClick={() => revealLine(spec.line!)} title="Show this line in the editor">
-            in P, line {spec.line}
+          <button className="link" onClick={() => revealLine(spec.line!)}>
+            line {spec.line}
           </button>
-        ) : (
-          <span className="muted small">in P</span>
-        )}
+        ) : null}
         <EditCheckbox {...props} />
       </div>
-      <code className="source-line" title="Edit this in the program">
+      <Hint tip="Defined in the program; edit it there" className="source-line mono">
         param {spec.param} = {spec.expr}
-      </code>
+      </Hint>
       <YRow spec={spec} onChange={onChange} disabled={disabled} />
-      {unset && !messages.length && (
-        <div className="muted small">The values or bins are detected when you sample, or click Detect.</div>
-      )}
       <Errors messages={messages} />
     </div>
   );
@@ -205,7 +280,7 @@ function ViewCard(props: CardProps & { onRemove: () => void }) {
     onChange({ ...spec, bindings: bindings.map((b, i) => (i === j ? { ...b, [key]: value } : b)) });
   };
 
-  const argList = bindings.map((b) => b.name || "?").join(", ");
+  const args = bindings.map((b, j) => b.name || argName(j));
   return (
     <div className={`view-card${isEdited ? " is-f" : ""}${errors.length ? " has-error" : ""}`}>
       <div className="view-head">
@@ -217,18 +292,30 @@ function ViewCard(props: CardProps & { onRemove: () => void }) {
           aria-label="View name"
         />
         <EditCheckbox {...props} />
-        <button className="icon" onClick={props.onRemove} disabled={disabled} title="Remove view">
-          ×
+        <button
+          className="icon"
+          onClick={props.onRemove}
+          disabled={disabled}
+          aria-label={`Remove view ${spec.name}`}
+          {...tip("Remove view")}
+        >
+          <TrashIcon />
         </button>
       </div>
       <Errors messages={err("name")} />
 
-      <div className="field-label">Bindings (name = Scenic expression)</div>
+      <div className="field-label">
+        <Hint tip={BINDINGS_HELP} className="field-name">
+          Bindings
+        </Hint>{" "}
+        — what to measure in each scene, in Scenic
+      </div>
       {bindings.map((b, j) => (
         <div className="binding" key={j}>
           <input
             className="mono bname"
             value={b.name}
+            placeholder={argName(j)}
             onChange={(e) => setBinding(j, "name", e.target.value)}
             disabled={disabled}
             aria-label="Binding name"
@@ -237,7 +324,7 @@ function ViewCard(props: CardProps & { onRemove: () => void }) {
           <input
             className="mono"
             value={b.expr}
-            placeholder="distance from ego to ped"
+            placeholder="e.g. distance from ego to ped"
             onChange={(e) => setBinding(j, "expr", e.target.value)}
             disabled={disabled}
             aria-label="Scenic expression"
@@ -246,14 +333,14 @@ function ViewCard(props: CardProps & { onRemove: () => void }) {
             className="icon"
             onClick={() => onChange({ ...spec, bindings: bindings.filter((_, i) => i !== j) })}
             disabled={disabled || bindings.length <= 1}
-            title="Remove binding"
+            aria-label={`Remove binding ${b.name || j + 1}`}
           >
             ×
           </button>
         </div>
       ))}
       <button
-        className="link"
+        className="link add-binding"
         onClick={() => onChange({ ...spec, bindings: [...bindings, { name: "", expr: "" }] })}
         disabled={disabled}
       >
@@ -262,11 +349,22 @@ function ViewCard(props: CardProps & { onRemove: () => void }) {
       <Errors messages={err("bindings")} />
 
       <div className="field-label">
-        f({argList}) = <span className="muted">Python expression; isclose, deg, sqrt, … available</span>
+        <Hint tip={F_HELP} className="field-name">
+          f(
+          {args.map((a, j) => (
+            <span key={j} className={bindings[j].name ? "" : "muted"}>
+              {j > 0 && ", "}
+              {a}
+            </span>
+          ))}
+          )
+        </Hint>{" "}
+        = the view's value for a scene, in Python using the bindings
       </div>
       <input
         className="mono wide"
         value={spec.expr}
+        placeholder={args[0] ?? "x"}
         onChange={(e) => onChange({ ...spec, expr: e.target.value })}
         disabled={disabled}
         aria-label="View expression"
@@ -319,49 +417,71 @@ function YRow({ spec, onChange, disabled }: { spec: ViewSpec; onChange: (s: View
       setBinsText(bins.join(", "));
       onChange({ ...rest, bins });
     } else {
-      setStore({ notice: { message: `view ${spec.name}: too many distinct non-numeric values to list` } });
+      setStore({
+        notice: {
+          message: `Can't detect values for ${spec.name}: too many distinct non-numeric values. Type them in.`,
+        },
+      });
     }
   };
 
   return (
-    <div className="y-row">
-      <div className="segmented">
-        <button className={kind === "values" ? "on" : ""} onClick={() => setKind("values")} disabled={disabled}>
-          values
-        </button>
-        <button className={kind === "bins" ? "on" : ""} onClick={() => setKind("bins")} disabled={disabled}>
-          bins
+    <>
+      <div className="field-label">
+        <Hint tip={VALUES_HELP} className="field-name">
+          Values
+        </Hint>{" "}
+        — what {spec.source ? "the view" : "f"} can return
+      </div>
+      <div className="y-row">
+        <div className="segmented" role="group" aria-label="Kind of values">
+          <button
+            className={kind === "values" ? "on" : ""}
+            aria-pressed={kind === "values"}
+            onClick={() => setKind("values")}
+            disabled={disabled}
+          >
+            values
+          </button>
+          <button
+            className={kind === "bins" ? "on" : ""}
+            aria-pressed={kind === "bins"}
+            onClick={() => setKind("bins")}
+            disabled={disabled}
+          >
+            bins
+          </button>
+        </div>
+        {kind === "values" ? (
+          <input
+            className="mono wide"
+            value={valuesText}
+            placeholder={spec.source ? "filled in when you sample" : "e.g. brake, continue"}
+            onChange={(e) => {
+              setValuesText(e.target.value);
+              onChange(withValues(splitList(e.target.value)));
+            }}
+            disabled={disabled}
+            aria-label="Values"
+          />
+        ) : (
+          <input
+            className="mono wide"
+            value={binsText}
+            placeholder={spec.source ? "filled in when you sample" : "e.g. 20, 25, 30, 35"}
+            onChange={(e) => {
+              setBinsText(e.target.value);
+              onChange(withBins(parseBins(e.target.value)));
+            }}
+            disabled={disabled}
+            aria-label="Bin edges"
+          />
+        )}
+        <button onClick={detect} disabled={disabled || detecting}>
+          {detecting ? "Detecting…" : "Detect"}
         </button>
       </div>
-      {kind === "values" ? (
-        <input
-          className="mono wide"
-          value={valuesText}
-          placeholder={spec.source ? "detected when you sample" : "brake, continue"}
-          onChange={(e) => {
-            setValuesText(e.target.value);
-            onChange(withValues(splitList(e.target.value)));
-          }}
-          disabled={disabled}
-          aria-label="Values"
-        />
-      ) : (
-        <input
-          className="mono wide"
-          value={binsText}
-          placeholder={spec.source ? "detected when you sample" : "20, 25, 30, 35"}
-          onChange={(e) => {
-            setBinsText(e.target.value);
-            onChange(withBins(parseBins(e.target.value)));
-          }}
-          disabled={disabled}
-          aria-label="Bin edges"
-        />
-      )}
-      <button onClick={detect} disabled={disabled || detecting} title="Fill in from sampled scenes">
-        {detecting ? "Detecting…" : "Detect"}
-      </button>
-    </div>
+    </>
   );
 }
 

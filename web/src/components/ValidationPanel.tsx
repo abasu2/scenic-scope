@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { api } from "../api";
-import { int, niceMax, pct, sig } from "../lib/format";
+import { int, iterations, niceMax, pct } from "../lib/format";
 import { attempt, useStore } from "../store";
 import type { ValidationView } from "../types";
 import { PAD, rotateLabels, useChartWidth, Whisker, XLabel, YAxis } from "./chart";
+import { Hint } from "./Hint";
 import { M } from "./Math";
+import { NumberField } from "./NumberField";
 import { tip } from "./Tip";
 
 const PH = 130;
@@ -20,6 +22,8 @@ export function ValidationPanel() {
   const running = job?.running ?? false;
   const checking = running && job?.kind === "validate";
   const blocked = est.blocked.length > 0 || est.infeasible;
+  // Until ν is edited, P′ is P: there is nothing to check.
+  const unedited = !est.nu_edited;
   const stale =
     validation !== null &&
     (validation.views.map((v) => v.view).join("\u0000") !== est.views.join("\u0000") ||
@@ -35,87 +39,82 @@ export function ValidationPanel() {
     <section className="card">
       <div className="card-head">
         <h2>
-          Check <M tex="P'" /> by sampling it
+          <Hint
+            tip={
+              <>
+                Samples <M tex="P'" /> itself to confirm your view comes out with the distribution you set, and measures
+                how long <M tex="P'" /> takes to sample.
+              </>
+            }
+          >
+            Check <M tex="P'" />
+          </Hint>
         </h2>
         <div className="buttons">
           <label>
-            n <input className="num wide-num" type="number" min={10} value={n} onChange={(e) => setN(Number(e.target.value))} />
+            n <NumberField className="num wide-num" integer min={10} value={n} onChange={setN} />
           </label>
           <button
             className="primary"
+            aria-disabled={unedited || undefined}
             disabled={running || blocked}
-            onClick={() => attempt(() => api.validate(n))}
-            {...tip(
-              blocked ? (
-                <>
-                  <M tex="\nu" /> {est.infeasible ? "is infeasible" : "is blocked"}
-                </>
-              ) : (
-                <>
-                  Compile <M tex="P'" /> and draw <M tex="n" /> scenes from it
-                </>
-              ),
-            )}
+            onClick={() => !unedited && n >= 10 && attempt(() => api.validate(n))}
+            {...(unedited ? tip(<>Set <M tex="\nu" /> first</>) : blocked ? tip("No patch for this ν") : {})}
           >
-            {checking ? (
-              <>
-                Sampling <M tex="P'" />…
-              </>
-            ) : (
-              <>
-                Check <M tex="P'" />
-              </>
-            )}
+            {checking ? "Checking…" : "Check"}
           </button>
         </div>
       </div>
-      {!validation && (
-        <p className="muted">
-          <M tex="P'" /> keeps a scene with view value <M tex="y" /> with probability <M tex="\hat a(y)" />. Sampling{" "}
-          <M tex="P'" /> checks that <M tex="f_\#\hat\mu_{P'} \approx \nu" /> and measures what the patch costs.
-        </p>
-      )}
       {validation && (
         <>
           {stale && !checking && (
-            <div className="banner">
-              <M tex="\nu" /> or the views changed since this check. Check again.
+            <div className="banner" role="status">
+              <M tex="\nu" /> or the views changed since this check.
             </div>
           )}
           <div className="readout">
             <span>
-              <M tex="n =" /> <b>{int(validation.n)}</b>
-              {validation.n < validation.target ? ` of ${int(validation.target)}` : ""}
+              <b>{int(validation.n)}</b>
+              {validation.n < validation.target ? ` of ${int(validation.target)}` : ""} scenes
             </span>
-            <span>
-              <M tex="P'" />: <b>{sig(validation.mean_iters)}</b> iterations/scene (predicted {sig(validation.predicted_iters)})
-            </span>
+            <Hint
+              tip={
+                <>
+                  Iterations per scene measured while sampling <M tex="P'" />, and the estimate made from <M tex="P" />
+                  's scenes. Each iteration is one candidate scene that Scenic draws and may reject.
+                </>
+              }
+            >
+              <M tex="P'" />: <b>{iterations(validation.mean_iters)}</b>/scene (predicted {iterations(validation.predicted_iters)})
+            </Hint>
             <span className={allIn ? "good" : "bad"}>
+              {allIn ? "✓ " : "✗ "}
               <M tex="\nu" /> {allIn ? "is inside every 95% CI" : "is outside some 95% CIs"}
             </span>
             {unchecked > 0 && (
-              <span
+              <Hint
                 className="muted"
-                {...tip(
+                tip={
                   <>
-                    {several ? "Combinations" : "Values"} with no samples in <M tex="P" /> have{" "}
-                    <M tex="\hat w = 1" />, so <M tex="P'" /> makes them at about their rate in <M tex="P" />. They aren't
-                    checked: <M tex="\nu" /> is compared with <M tex="P'" />
-                    's scenes among the other {several ? "combinations" : "values"}.
-                  </>,
-                )}
+                    {several ? "Combinations" : "Values"} that never came up when sampling <M tex="P" /> can't be
+                    reweighted, so <M tex="P'" /> makes them at about the same rate as <M tex="P" />. These scenes are
+                    left out when <M tex="P'" /> is compared with <M tex="\nu" />.
+                  </>
+                }
               >
                 {int(unchecked)} {unchecked === 1 ? "scene" : "scenes"} with unsampled{" "}
                 {several ? "combinations" : "values"}, not checked
-              </span>
+              </Hint>
             )}
           </div>
           <div className="legend">
             <span className="swatch nu-light" />
-            <M tex="\nu" />
+            <span>
+              Desired <M tex="\nu" />
+            </span>
             <span className="swatch point" />
             <span>
-              <M tex="f_\#\hat\mu_{P'}" /> with 95% CI
+              In <M tex="P'" /> (95% CI)
             </span>
           </div>
           {validation.views.map((v) => (
@@ -125,7 +124,7 @@ export function ValidationPanel() {
                   <code>{v.view}</code>
                 </div>
               )}
-              <ValidationChart v={v} nChecked={validation.n_checked} n={validation.n} />
+              <ValidationChart v={v} />
             </div>
           ))}
         </>
@@ -134,7 +133,7 @@ export function ValidationPanel() {
   );
 }
 
-function ValidationChart({ v, nChecked, n }: { v: ValidationView; nChecked: number; n: number }) {
+function ValidationChart({ v }: { v: ValidationView }) {
   const [chartRef, W] = useChartWidth();
   const K = v.labels.length;
   const rotate = rotateLabels(K, W);
@@ -144,7 +143,19 @@ function ValidationChart({ v, nChecked, n }: { v: ValidationView; nChecked: numb
   const base = PAD.t + PH;
   const yOf = (p: number) => PAD.t + PH * (1 - Math.min(p, ymax) / ymax);
   return (
-    <svg ref={chartRef} className="chart-svg" viewBox={`0 0 ${W} ${H}`}>
+    <svg
+      ref={chartRef}
+      className="chart-svg"
+      viewBox={`0 0 ${W} ${H}`}
+      role="img"
+      aria-label={`${v.view} in P′ against ν: ${v.labels
+        .map((l, k) =>
+          v.checked[k]
+            ? `${l}: ${pct(v.p_hat[k])} (95% CI ${pct(v.ci_lo[k])} to ${pct(v.ci_hi[k])}), wanted ${pct(v.nu[k])}${v.nu_in_ci[k] ? "" : ", outside the CI"}`
+            : `${l}: not checked`,
+        )
+        .join("; ")}`}
+    >
       <YAxis ymax={ymax} top={PAD.t} height={PH} width={W} />
       {v.labels.map((label, k) => {
         const cx = PAD.l + bw * (k + 0.5);
@@ -157,14 +168,11 @@ function ValidationChart({ v, nChecked, n }: { v: ValidationView; nChecked: numb
             {...tip(
               v.checked[k] ? (
                 <>
-                  {label}: <M tex="\nu =" /> {pct(v.nu[k])}, <M tex="f_\#\hat\mu_{P'} =" /> {pct(v.p_hat[k])} {ci} (
-                  {v.counts[k]} of {nChecked}
-                  {nChecked < n ? " checked scenes" : ""})
+                  {label}: <M tex="\nu =" /> {pct(v.nu[k])}, <M tex="P'" />: {pct(v.p_hat[k])} {ci}
                 </>
               ) : (
                 <>
-                  {label}: no samples in <M tex="P" />, so not checked. <M tex="P'" /> made {v.counts[k]} of {n} scenes
-                  ({pct(v.p_hat[k])}) {ci}
+                  {label}: not checked (no samples in <M tex="P" />). <M tex="P'" />: {pct(v.p_hat[k])} {ci}
                 </>
               ),
             )}

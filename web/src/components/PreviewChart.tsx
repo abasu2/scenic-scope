@@ -4,6 +4,7 @@ import { int, niceMax, pct } from "../lib/format";
 import { currentReadout } from "../lib/readout";
 import { attempt, setStore, useStore } from "../store";
 import { PAD, rotateLabels, useChartWidth, XLabel, YAxis } from "./chart";
+import { Hint } from "./Hint";
 import { M } from "./Math";
 import { tip } from "./Tip";
 
@@ -13,7 +14,6 @@ const PH = 120;
 export function PreviewCard() {
   const est = useStore((s) => s.est);
   const localNu = useStore((s) => s.localNu);
-  const selection = useStore((s) => s.selection);
   const [chartRef, W] = useChartWidth();
   if (!est || est.previews.length === 0) return null;
   const preview = est.previews.find((p) => p.name === est.preview_name) ?? est.previews[0];
@@ -42,17 +42,32 @@ export function PreviewCard() {
     <section className="card">
       <div className="card-head">
         <h2>
-          Preview of{" "}
-          <select value={preview.name} onChange={(e) => choose(e.target.value)}>
+          How{" "}
+          <select aria-label="View to preview" value={preview.name} onChange={(e) => choose(e.target.value)}>
             {est.previews.map((p) => (
               <option key={p.name} value={p.name}>
                 {p.name}
               </option>
             ))}
           </select>{" "}
-          under <M tex="\hat\mu'" />
+          changes in <M tex="P'" />
         </h2>
-        <span className="muted" title="Kish effective sample size of the reweighted cached scenes">
+        <Hint
+          className="muted"
+          tip={
+            neff !== null ? (
+              <>
+                Effective sample size. The prediction reweights the {int(est.n)} scenes sampled from <M tex="P" />,
+                which tells you about as much as {int(neff)} scenes sampled from <M tex="P'" /> would. The lower it is,
+                the noisier the prediction; sample more scenes to raise it.
+              </>
+            ) : (
+              <>
+                There is no patch for the <M tex="\nu" /> on screen, so there is no prediction.
+              </>
+            )
+          }
+        >
           {neff !== null ? (
             <>
               <M tex="n_{\text{eff}} =" /> {int(neff)} of {int(est.n)}
@@ -62,38 +77,39 @@ export function PreviewCard() {
               <M tex="\nu" /> {shown.kind === "infeasible" ? "is infeasible" : "is blocked"}
             </>
           )}
-        </span>
+        </Hint>
       </div>
       <div className="legend">
         <span className="swatch ghost-solid" />
         <span>
-          <M tex="g_\#\hat\mu" /> (now)
+          In <M tex="P" />
         </span>
         <span className="swatch nu" />
         <span>
-          <M tex="g_\#\hat\mu'" /> (cached scenes reweighted by <M tex="\hat w" />)
+          Predicted in <M tex="P'" />
         </span>
       </div>
-      <svg ref={chartRef} className="chart-svg" viewBox={`0 0 ${W} ${H}`}>
+      <svg
+        ref={chartRef}
+        className="chart-svg"
+        viewBox={`0 0 ${W} ${H}`}
+        role="img"
+        aria-label={`${preview.name} in P and predicted in P′: ${preview.labels
+          .map((l, k) => `${l}: ${pct(before[k])}${after ? ` → ${pct(after[k])}` : ""}`)
+          .join("; ")}`}
+      >
         <YAxis ymax={ymax} top={PAD.t} height={PH} width={W} />
         {preview.labels.map((label, k) => {
           const cx = PAD.l + bw * (k + 0.5);
           const w = bw * 0.38;
-          const selected = selection?.view === preview.name && selection.value === k;
-          const same = selected;
           return (
             <g
               key={k}
-              className={`col clickable${selected ? " selected" : ""}`}
-              onClick={() => setStore({ selection: same ? null : { view: preview.name, value: k } })}
+              className="col"
               {...tip(
                 <>
-                  {label}: <M tex="g_\#\hat\mu =" /> {pct(before[k])}
-                  {after && (
-                    <>
-                      , <M tex="g_\#\hat\mu' =" /> {pct(after[k])}
-                    </>
-                  )}
+                  {label}: {pct(before[k])}
+                  {after && <> → {pct(after[k])}</>}
                 </>,
               )}
             >

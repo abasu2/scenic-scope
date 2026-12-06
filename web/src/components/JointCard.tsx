@@ -1,10 +1,32 @@
-import { api } from "../api";
-import { int, pct, sig } from "../lib/format";
+import { int, iterations, pct, sig } from "../lib/format";
 import type { ShownReadout } from "../lib/readout";
-import { attempt, setStore } from "../store";
 import type { Estimates } from "../types";
+import { Hint } from "./Hint";
+import { ResetIcon } from "./Icons";
 import { M } from "./Math";
+import { resetNu } from "./NuChart";
 import { tip } from "./Tip";
+
+/** What an iteration is, and why P′ needs more of them per scene than P. */
+export function costTip(ratio: number) {
+  return (
+    <>
+      Scenic samples a scene by drawing candidates until one meets the program's requirements; each draw is an
+      iteration. <M tex="P'" /> also rejects some of <M tex="P" />'s scenes to reach your <M tex="\nu" />, so it needs
+      about {sig(ratio)}× as many iterations per scene as <M tex="P" />.
+    </>
+  );
+}
+
+/** What "keeps" means. */
+export function keepsTip(ratio: number) {
+  return (
+    <>
+      <M tex="P'" /> adds some rejections to <M tex="P" /> such that the kept scenes follow <M tex="\nu" />; on average
+      it keeps {pct(1 / ratio)} of scenes.
+    </>
+  );
+}
 
 /** The most combinations the table lists; the rest are summarized. */
 const MAX_ROWS = 400;
@@ -15,49 +37,33 @@ export function ReadoutLine({ est, ro }: { est: Estimates; ro: ShownReadout }) {
   if (ro.kind === "zero") return null;
   if (ro.kind === "blocked") {
     return (
-      <div className="status bad">
-        <M tex="\nu" /> puts mass on values with no samples: {ro.blocked.join(", ")}. Drag a bar, or use Reset or Uniform.
+      <div className="status bad" role="status">
+        No patch: <M tex="P" /> has no samples of {ro.blocked.join(", ")}. Drag {ro.blocked.length === 1 ? "it" : "them"}{" "}
+        to 0.
       </div>
     );
   }
   if (ro.kind === "infeasible") {
     return (
-      <div className="status bad">
-        No distribution on the combinations of {est.views.join(", ")} that <M tex="P" />
-        's samples have gives each of these views its <M tex="\nu" />, so there is no patch. Change one of them, or Reset
-        it.
+      <div className="status bad" role="status">
+        No patch: these <M tex="\nu" />s can't all hold on the combinations <M tex="P" /> sampled. Change one of them.
       </div>
     );
   }
   return (
     <div className="readout">
       <span>
-        <M tex="n =" /> <b>{int(est.n)}</b>
+        <b>{int(est.n)}</b> scenes
       </span>
-      <span>
-        <M tex="P" />: <b>{sig(est.mean_iters_P)}</b> iterations/scene
-      </span>
-      <span {...tip(<M tex="M = \max_y \hat w(y)" />)}>
-        <M tex="M =" /> <b>{sig(ro.M)}</b>
-      </span>
-      <span
-        {...tip(
-          <>
-            The fraction of <M tex="P" />'s scenes the patch keeps
-          </>,
-        )}
-      >
-        acceptance <M tex="1/M =" /> <b>{pct(1 / ro.M)}</b>
-      </span>
-      <span
-        {...tip(
-          <>
-            <M tex="P" />'s iterations per scene <M tex="\times M" />
-          </>,
-        )}
-      >
-        <M tex="P' \approx" /> <b>{sig(est.mean_iters_P * ro.M)}</b> iterations/scene
-      </span>
+      <Hint tip={keepsTip(ro.M)}>
+        Patch keeps <b>{pct(1 / ro.M)}</b> of scenes
+      </Hint>
+      <Hint tip={costTip(ro.M)}>
+        <M tex="P'" />: ≈ <b>{iterations(est.mean_iters_P * ro.M)}</b>/scene{" "}
+        <span className="muted">
+          (<M tex="P" />: {iterations(est.mean_iters_P)})
+        </span>
+      </Hint>
     </div>
   );
 }
@@ -77,37 +83,24 @@ export function JointCard({ est, ro }: { est: Estimates; ro: ShownReadout }) {
     }
     return out;
   };
-  const f = `f = (${est.views.join(", ")})`;
   return (
     <section className="card">
       <div className="card-head">
         <h2>
-          Joint <M tex="\nu" /> for <code>({est.views.join(", ")})</code>
+          Joint distribution of <code>({est.views.join(", ")})</code>
         </h2>
         <div className="buttons">
           <button
-            onClick={() => {
-              setStore({ nuLocked: [], localNu: {} });
-              attempt(() => api.resetNu());
-            }}
-            {...tip(
-              <>
-                Make every view's <M tex="\nu" /> follow <M tex="f_\#\hat\mu" /> again (no change to <M tex="P" />)
-              </>,
-            )}
+            className="icon"
+            aria-label="Reset all to P's distribution"
+            onClick={() => resetNu()}
+            {...tip(<>Reset all to <M tex="P" />'s distribution</>)}
           >
-            Reset all
+            <ResetIcon />
           </button>
         </div>
       </div>
       <ReadoutLine est={est} ro={ro} />
-      <p className="muted small">
-        The <M tex="\nu" /> you set for each view below is a marginal of the joint view <code>{f}</code>. Its{" "}
-        <M tex="\nu" /> is the distribution with those marginals that is closest to <M tex="f_\#\hat\mu" /> (least KL
-        divergence, by iterative proportional fitting), so <M tex="P'" /> keeps <M tex="P" />
-        's distribution within each combination of values. A view you don't drag keeps its distribution in{" "}
-        <M tex="P" />.
-      </p>
       <details className="joint">
         <summary>
           Combinations ({int(sampled.length)} of {int(p_hat.length)} sampled)
@@ -155,8 +148,7 @@ export function JointCard({ est, ro }: { est: Estimates; ro: ShownReadout }) {
               {unsampled > 0 && (
                 <tr className="muted">
                   <td colSpan={est.views.length + 2}>
-                    {int(unsampled)} {unsampled === 1 ? "combination has" : "combinations have"} no samples; P′ leaves
-                    them alone
+                    {int(unsampled)} unsampled {unsampled === 1 ? "combination" : "combinations"}
                   </td>
                   <td className="num">1</td>
                   <td className="num">{ok ? sig(1 / ok.M) : "–"}</td>

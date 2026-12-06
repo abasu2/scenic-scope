@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { api, type ScenesSource } from "../api";
 import { int } from "../lib/format";
 import { setStore, useStore, viewLabels } from "../store";
 import type { MapData, Scene, SceneObject } from "../types";
+import { useDialog } from "./dialog";
 import { M, MathText } from "./Math";
 import { tip } from "./Tip";
 
@@ -14,6 +15,12 @@ const LAYER_CLASS: Record<string, string> = {
   sidewalkRegion: "sidewalk",
   crossingRegion: "crossing",
 };
+
+const SOURCES = [
+  ["mu", "Original", <>From <M tex="P" /></>],
+  ["muprime", "Reweighted", <>From <M tex="P" />, reweighted to preview <M tex="P'" /></>],
+  ["pprime", "Patched", <>From <M tex="P'" /> (Check <M tex="P'" />)</>],
+] as const;
 
 /** Example scenes for a selected view value, from μ̂, μ̂′ (reweighted) or P′'s own samples. */
 export function SceneGallery() {
@@ -29,6 +36,7 @@ export function SceneGallery() {
   const [error, setError] = useState<string | null>(null);
   const [map, setMap] = useState<MapData | null>(null);
   const [open, setOpen] = useState<Scene | null>(null);
+  const filterId = useId();
 
   const nuKey = source === "muprime" ? est?.joint.w?.join(",") : "";
   const ready = est !== null;
@@ -36,7 +44,10 @@ export function SceneGallery() {
 
   useEffect(() => {
     if (!programId) return;
-    api.map().then((r) => setMap(r.map), () => setMap(null));
+    api.map().then(
+      (r) => setMap(r.map),
+      () => setMap(null),
+    );
   }, [programId]);
 
   useEffect(() => {
@@ -64,48 +75,70 @@ export function SceneGallery() {
     };
   }, [ready, source, selection?.view, selection?.value, shuffle, programId, jobsFinished, nuKey, unchecked]);
 
+  const classes = useMemo(() => {
+    const seen = new Map<string, boolean>();
+    for (const s of scenes) for (const o of s.objects) seen.set(o.ego ? `ego: ${o.cls}` : o.cls, o.ego);
+    return [...seen].sort(([, a], [, b]) => Number(b) - Number(a));
+  }, [scenes]);
+
   if (!est) return null;
-  const selLabel = selection && viewLabels(est, selection.view)?.[selection.value];
+  const filterViews = [
+    ...est.marginals.map((m) => ({ view: m.view, labels: m.labels })),
+    ...est.previews.map((p) => ({ view: p.name, labels: p.labels })),
+  ];
+  const selKey = selection && viewLabels(est, selection.view) ? `${selection.view}\u0000${selection.value}` : "";
 
   return (
-    <section className="card">
+    <section className="card" aria-labelledby="scenes-title">
       <div className="card-head">
-        <h2>Example scenes</h2>
+        <h2 id="scenes-title">Example scenes</h2>
         <div className="buttons">
-          <div className="segmented">
-            {(
-              [
-                ["mu", "\\hat\\mu", <>Scenes of <M tex="P" /></>],
-                ["muprime", "\\hat\\mu'", <>Scenes of <M tex="P" /> drawn with probability <M tex="\propto \hat w" /></>],
-                ["pprime", "P'", <>Scenes sampled from <M tex="P'" /></>],
-              ] as const
-            ).map(([key, label, title]) => (
-              <button key={key} className={source === key ? "on" : ""} {...tip(title)} onClick={() => setSource(key)}>
-                <M tex={label} />
+          <div className="segmented" role="group" aria-label="Which scenes">
+            {SOURCES.map(([key, label, title]) => (
+              <button
+                key={key}
+                className={source === key ? "on" : ""}
+                aria-pressed={source === key}
+                {...tip(title)}
+                onClick={() => setSource(key)}
+              >
+                {label}
               </button>
             ))}
           </div>
-          <button onClick={() => setShuffle(shuffle + 1)} title="Draw other scenes">
+          <button onClick={() => setShuffle(shuffle + 1)}>
             Shuffle
           </button>
         </div>
       </div>
       <div className="gallery-filter">
-        {selection && selLabel !== undefined ? (
-          <span className="chip">
-            {selection.view} = {selLabel}
-            <button className="icon" onClick={() => setStore({ selection: null })} title="Show all scenes">
-              ×
-            </button>
-          </span>
-        ) : (
-          <span className="muted">All scenes. Click a bar to filter by its value.</span>
-        )}
-        {!error && !unchecked && <span className="muted">{int(total)} matching</span>}
+        <label htmlFor={filterId} className="muted">
+          Show
+        </label>
+        <select
+          id={filterId}
+          value={selKey}
+          onChange={(e) => {
+            const [view, value] = e.target.value.split("\u0000");
+            setStore({ selection: e.target.value ? { view, value: Number(value) } : null });
+          }}
+        >
+          <option value="">all scenes</option>
+          {filterViews.map((f) => (
+            <optgroup key={f.view} label={f.view}>
+              {f.labels.map((l, k) => (
+                <option key={k} value={`${f.view}\u0000${k}`}>
+                  {f.view} = {l}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+        {!error && !unchecked && <span className="muted count">{int(total)} matching</span>}
       </div>
       {unchecked && (
         <div className="muted">
-          Check <M tex="P'" /> by sampling it first.
+          Run <b>Check P′</b> first.
         </div>
       )}
       {error && (
@@ -113,12 +146,20 @@ export function SceneGallery() {
           <MathText text={error} />
         </div>
       )}
+      {classes.length > 0 && !unchecked && !error && <ObjectLegend classes={classes} />}
       {map && <MapDefs map={map} />}
       <div className="gallery">
         {scenes.map((scene) => (
-          <button key={`${source}-${scene.index}`} className="thumb" onClick={() => setOpen(scene)}>
+          <button
+            key={`${source}-${scene.index}`}
+            className="thumb"
+            aria-label={`Scene ${scene.index}: ${valuesText(scene, ", ")}. Open`}
+            onClick={() => setOpen(scene)}
+          >
             <SceneSvg scene={scene} hasMap={map !== null} />
-            <div className="thumb-label">{Object.entries(scene.values).map(([k, v]) => `${k}=${v}`).join(" · ")}</div>
+            <div className="thumb-label" aria-hidden>
+              {valuesText(scene, " · ")}
+            </div>
           </button>
         ))}
       </div>
@@ -127,33 +168,67 @@ export function SceneGallery() {
   );
 }
 
+function valuesText(scene: Scene, sep: string) {
+  return Object.entries(scene.values)
+    .map(([k, v]) => `${k} = ${v}`)
+    .join(sep);
+}
+
+/** Which color is which kind of object in the scene drawings. */
+function ObjectLegend({ classes }: { classes: [string, boolean][] }) {
+  return (
+    <div className="legend scene-legend" aria-label="Legend">
+      {classes.map(([name, ego]) => (
+        <span key={name} className="legend-item">
+          <span className="swatch obj-swatch" style={{ color: ego ? "var(--accent)" : classColor(name) }} />
+          {name}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function SceneModal({ scene, hasMap, onClose }: { scene: Scene; hasMap: boolean; onClose: () => void }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const body = useRef<HTMLDivElement>(null);
+  useDialog(body, onClose, { modal: true });
+  const titleId = useId();
+  const classes = useMemo(() => {
+    const seen = new Map<string, boolean>();
+    for (const o of scene.objects) seen.set(o.ego ? `ego: ${o.cls}` : o.cls, o.ego);
+    return [...seen].sort(([, a], [, b]) => Number(b) - Number(a));
+  }, [scene]);
   return (
     <div className="modal" onClick={onClose}>
-      <div className="modal-body" onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal-body"
+        ref={body}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="card-head">
-          <h2>Scene {scene.index}</h2>
-          <button className="icon" onClick={onClose}>
+          <h2 id={titleId}>Scene {scene.index}</h2>
+          <button className="icon" aria-label="Close" onClick={onClose} data-autofocus>
             ×
           </button>
         </div>
+        <ObjectLegend classes={classes} />
         <SceneSvg scene={scene} hasMap={hasMap} large />
         <table className="kv">
           <tbody>
             {Object.entries(scene.values).map(([k, v]) => (
               <tr key={`v-${k}`}>
-                <th>{k}</th>
+                <th scope="row">{k}</th>
                 <td>{v}</td>
               </tr>
             ))}
             {Object.entries(scene.args).map(([k, v]) => (
               <tr key={`a-${k}`}>
-                <th className="mono">{k}</th>
+                <th scope="row" className="mono">
+                  {k}
+                </th>
                 <td className="mono">{v}</td>
               </tr>
             ))}
@@ -201,11 +276,17 @@ function classColor(cls: string): string {
   return PALETTE[Math.abs(h) % PALETTE.length];
 }
 
+function describe(o: SceneObject) {
+  const deg = ((o.heading * 180) / Math.PI).toFixed(0);
+  return `${o.ego ? "ego " : ""}${o.cls} at (${o.x.toFixed(1)}, ${o.y.toFixed(1)}), heading ${deg}°`;
+}
+
 /** A top-down drawing, framed on the objects. Scenic's y points up, so the drawing is flipped. */
 function SceneSvg({ scene, hasMap, large }: { scene: Scene; hasMap: boolean; large?: boolean }) {
   const xs = scene.objects.flatMap((o) => o.footprint.map((p) => p[0]));
   const ys = scene.objects.flatMap((o) => o.footprint.map((p) => p[1]));
-  let [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  // A scene with nothing to draw gets a small empty frame instead of an Infinity/NaN viewBox.
+  let [x0, x1, y0, y1] = xs.length ? [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)] : [-5, 5, -5, 5];
   const size = Math.max(x1 - x0, y1 - y0, 3);
   const pad = Math.max(1, size * 0.15);
   const aspect = 4 / 3;
@@ -216,8 +297,11 @@ function SceneSvg({ scene, hasMap, large }: { scene: Scene; hasMap: boolean; lar
   const cx = (x0 + x1) / 2;
   const cy = (y0 + y1) / 2;
   [x0, x1, y0, y1] = [cx - w / 2, cx + w / 2, cy - h / 2, cy + h / 2];
+  const a11y = large
+    ? { role: "img", "aria-label": scene.objects.length ? scene.objects.map(describe).join("; ") : "No objects" }
+    : { "aria-hidden": true };
   return (
-    <svg className={`scene${large ? " large" : ""}`} viewBox={`${x0} ${-y1} ${w} ${h}`}>
+    <svg className={`scene${large ? " large" : ""}`} viewBox={`${x0} ${-y1} ${w} ${h}`} {...a11y}>
       <g transform="scale(1,-1)">
         {hasMap && <use href={`#${MAP_ID}`} />}
         {scene.objects.map((o, i) => (

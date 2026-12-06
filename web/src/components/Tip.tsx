@@ -11,6 +11,10 @@ const MARGIN = 6;
 interface Shown {
   content: ReactNode;
   anchor: Element;
+  /** Shown for keyboard focus or pinned, so pointer movement elsewhere doesn't hide it (WCAG 1.4.13). */
+  focus: boolean;
+  /** Opened by a click on a help button: it stays until a click elsewhere or Escape. */
+  pinned: boolean;
 }
 
 const useTip = create<{ shown: Shown | null }>(() => ({ shown: null }));
@@ -21,13 +25,13 @@ let warmUntil = 0;
 /** The focused element the shown tip describes, for screen readers. */
 let described: Element | null = null;
 
-function show(content: ReactNode, anchor: Element, focused?: Element) {
+function show(content: ReactNode, anchor: Element, focused?: Element, pinned = false) {
   clearTimeout(timer);
   if (!anchor.isConnected) return;
   described?.removeAttribute("aria-describedby");
   described = focused ?? null;
   described?.setAttribute("aria-describedby", ID);
-  useTip.setState({ shown: { content, anchor } });
+  useTip.setState({ shown: { content, anchor, focus: focused !== undefined || pinned, pinned } });
 }
 
 function hide() {
@@ -46,10 +50,14 @@ export function tip(content: ReactNode) {
     onMouseEnter: (e: React.MouseEvent) => {
       const anchor = e.currentTarget;
       clearTimeout(timer);
+      if (useTip.getState().shown?.focus) return; // keep the keyboard user's tip
       if (useTip.getState().shown || performance.now() < warmUntil) show(content, anchor);
       else timer = setTimeout(() => show(content, anchor), DELAY);
     },
-    onMouseLeave: hide,
+    onMouseLeave: () => {
+      if (!useTip.getState().shown?.focus) hide();
+      else clearTimeout(timer);
+    },
     onPointerDown: hide,
     onFocus: (e: React.FocusEvent) => {
       if (e.target.matches(":focus-visible")) show(content, e.currentTarget, e.target);
@@ -58,11 +66,38 @@ export function tip(content: ReactNode) {
   };
 }
 
+/**
+ * Props for a help button: its longer explanation shows on hover or keyboard focus like a tip, and a click
+ * pins it open (for touch, and for reading at leisure) until a click elsewhere, Escape, or another click.
+ */
+export function helpTip(content: ReactNode) {
+  const t = tip(content);
+  return {
+    onMouseEnter: t.onMouseEnter,
+    onMouseLeave: t.onMouseLeave,
+    onFocus: t.onFocus,
+    onBlur: () => {
+      if (!useTip.getState().shown?.pinned) hide();
+    },
+    onClick: (e: React.MouseEvent) => {
+      const shown = useTip.getState().shown;
+      if (shown?.pinned && shown.anchor === e.currentTarget) hide();
+      else show(content, e.currentTarget, e.currentTarget, true);
+    },
+  };
+}
+
+/** Update the tip shown for `anchor`, e.g. while a focused bar's value changes with the arrow keys. */
+export function refreshTip(anchor: Element | null, content: ReactNode) {
+  const shown = useTip.getState().shown;
+  if (anchor && shown?.anchor === anchor) useTip.setState({ shown: { ...shown, content } });
+}
+
 export function TipLayer() {
   const shown = useTip((s) => s.shown);
   const box = useRef<HTMLDivElement>(null);
 
-  useLayoutEffect(() => {
+  const place = () => {
     const el = box.current;
     if (!shown || !el) return;
     const a = shown.anchor.getBoundingClientRect();
@@ -72,30 +107,43 @@ export function TipLayer() {
     el.style.left = `${left}px`;
     el.style.top = `${above >= MARGIN ? above : a.bottom + MARGIN}px`;
     el.style.visibility = "visible";
-  }, [shown]);
+  };
+  useLayoutEffect(place);
 
   // The anchor can re-render away or scroll off without a mouseleave.
   useEffect(() => {
     if (!shown) return;
     const onMove = (e: PointerEvent) => {
-      if (!shown.anchor.isConnected || !shown.anchor.contains(e.target as Node)) hide();
+      if (!shown.anchor.isConnected) hide();
+      else if (!shown.focus && !shown.anchor.contains(e.target as Node)) hide();
     };
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && hide();
+    // A pinned tip closes on a click outside it and its button (a click on the button toggles it).
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (shown.pinned && !shown.anchor.contains(t) && !box.current?.contains(t)) hide();
+    };
+    const onScroll = () => {
+      if (!shown.focus || !shown.anchor.isConnected) hide();
+      else place();
+    };
     document.addEventListener("pointermove", onMove);
+    document.addEventListener("pointerdown", onDown);
     document.addEventListener("keydown", onKey);
-    window.addEventListener("scroll", hide, true);
+    window.addEventListener("scroll", onScroll, true);
     window.addEventListener("blur", hide);
     return () => {
       document.removeEventListener("pointermove", onMove);
+      document.removeEventListener("pointerdown", onDown);
       document.removeEventListener("keydown", onKey);
-      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("blur", hide);
     };
   }, [shown]);
 
   if (!shown) return null;
   return (
-    <div ref={box} id={ID} className="tip" role="tooltip">
+    <div ref={box} id={ID} className={`tip${shown.pinned ? " pinned" : ""}`} role="tooltip">
       {shown.content}
     </div>
   );

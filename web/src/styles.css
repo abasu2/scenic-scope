@@ -6,6 +6,11 @@
   --border: #dfe3e8;
   --accent: #2563eb;
   --accent-soft: #bfd3fb;
+  /* Text on an accent background. */
+  --on-accent: #ffffff;
+  /* Edges that must stand out from the panel (≥ 3:1): inputs, chart bars. */
+  --border-strong: #8a929e;
+  --ghost-edge: #858d99;
   --ghost: #c9ced6;
   --ghost-solid: #9aa3af;
   --point: #c2410c;
@@ -13,7 +18,8 @@
   --bad-bg: #fdecec;
   --good: #15803d;
   --info-bg: #e8f0fe;
-  --select: rgba(37, 99, 235, 0.08);
+  --warn-bg: #fff4d6;
+  --select: rgba(37, 99, 235, 0.14);
   --road: #e5e7eb;
   --intersection: #d9dce1;
   --shoulder: #eef0f2;
@@ -32,6 +38,9 @@
     --border: #2d323a;
     --accent: #60a5fa;
     --accent-soft: #2b4a77;
+    --on-accent: #0b1220;
+    --border-strong: #6b7380;
+    --ghost-edge: #7b8491;
     --ghost: #3a4049;
     --ghost-solid: #5b6470;
     --point: #fb923c;
@@ -39,7 +48,8 @@
     --bad-bg: #3a1d1d;
     --good: #4ade80;
     --info-bg: #1d2a40;
-    --select: rgba(96, 165, 250, 0.12);
+    --warn-bg: #3a2f14;
+    --select: rgba(96, 165, 250, 0.2);
     --road: #2a2f37;
     --intersection: #333943;
     --shoulder: #23272e;
@@ -86,17 +96,25 @@ button {
   padding: 3px 10px;
   cursor: pointer;
 }
-button:hover:not(:disabled) {
+button:hover:not(:disabled):not([aria-disabled="true"]) {
   border-color: var(--accent);
 }
-button:disabled {
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+button:disabled,
+button[aria-disabled="true"] {
   opacity: 0.5;
   cursor: default;
+}
+button[aria-disabled="true"] {
+  cursor: not-allowed;
 }
 button.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: white;
+  color: var(--on-accent);
 }
 button.danger {
   color: var(--bad);
@@ -105,10 +123,21 @@ button.danger {
 button.icon {
   border: none;
   background: none;
-  padding: 0 6px;
+  padding: 0 4px;
+  min-width: 24px;
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 16px;
   line-height: 1;
   color: var(--muted);
+}
+button.icon .glyph {
+  display: block;
+}
+button.icon:hover:not(:disabled) {
+  color: var(--text);
 }
 button.link {
   border: none;
@@ -121,15 +150,31 @@ button.link {
 input,
 select {
   background: var(--panel);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: 5px;
   padding: 3px 6px;
   min-width: 0;
 }
 input:focus,
 select:focus {
-  outline: 2px solid var(--accent-soft);
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
   border-color: var(--accent);
+}
+input[aria-invalid="true"] {
+  border-color: var(--bad);
+  outline-color: var(--bad);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 input.num {
   width: 64px;
@@ -182,9 +227,6 @@ input.wide-num {
   align-items: center;
   gap: 8px;
 }
-.toolbar .group.right {
-  margin-left: auto;
-}
 .toolbar label {
   display: flex;
   align-items: center;
@@ -203,14 +245,65 @@ input.wide-num {
 .dot.bad {
   background: var(--bad);
 }
+.conn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.sample-btn {
+  min-width: 72px;
+}
+.menu-anchor {
+  position: relative;
+}
+.menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  min-width: 260px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18);
+}
+.menu [role="menuitem"] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  border: none;
+  border-radius: 5px;
+  padding: 5px 8px;
+  text-align: left;
+  background: none;
+}
+.menu [role="menuitem"]:hover:not(:disabled),
+.menu [role="menuitem"]:focus-visible {
+  background: var(--select);
+  outline: none;
+}
 
+/* Takes the rest of the row whether or not a job is running, so the toolbar doesn't reflow when one starts. */
 .progress {
+  flex: 1 1 200px;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
   font-size: 12.5px;
 }
+.progress-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .progress .bar {
+  flex: none;
   width: 90px;
   height: 6px;
   border-radius: 3px;
@@ -224,7 +317,7 @@ input.wide-num {
 
 .popover {
   position: absolute;
-  top: 46px;
+  top: calc(100% + 4px);
   left: 16px;
   right: 16px;
   max-width: 720px;
@@ -236,6 +329,17 @@ input.wide-num {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.popover-title {
+  font-weight: 600;
+}
+/* .popover .field outranks .toolbar label, which would otherwise center and shrink the path box. */
+.popover .field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  color: var(--text);
 }
 
 .notice {
@@ -271,7 +375,8 @@ input.wide-num {
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  padding-bottom: 14px;
+  scrollbar-gutter: stable;
+  padding: 0 2px 14px 0;
 }
 @media (max-width: 980px) {
   .app {
@@ -292,6 +397,20 @@ input.wide-num {
   border-radius: 10px;
   padding: 12px 14px;
   min-width: 0;
+  scroll-margin-top: 8px;
+}
+.card:focus {
+  outline: none;
+}
+.card:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
 }
 .card-head {
   display: flex;
@@ -313,6 +432,26 @@ input.wide-num {
   background: var(--info-bg);
   font-size: 12.5px;
   margin: 6px 0;
+}
+.banner.warn {
+  background: var(--warn-bg);
+  margin: 0;
+}
+.badge {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+.tag {
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  color: var(--muted);
+  font-size: 11px;
 }
 .status.bad {
   color: var(--bad);
@@ -354,6 +493,12 @@ input.wide-num {
 .program-pane .banner {
   margin: 6px 8px;
 }
+.tab-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .editor-host,
 .editor {
   flex: 1;
@@ -371,9 +516,10 @@ input.wide-num {
 }
 .patch-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   padding: 6px 10px;
   font-size: 12.5px;
   border-bottom: 1px solid var(--border);
@@ -390,6 +536,7 @@ input.wide-num {
 
 .legend {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   font-size: 12px;
@@ -408,6 +555,7 @@ input.wide-num {
 }
 .swatch.ghost {
   background: var(--ghost);
+  border: 1px solid var(--ghost-edge);
 }
 .swatch.ghost-solid {
   background: var(--ghost-solid);
@@ -417,6 +565,7 @@ input.wide-num {
 }
 .swatch.nu-light {
   background: var(--accent-soft);
+  border: 1px solid var(--accent);
 }
 .swatch.point {
   background: var(--point);
@@ -461,14 +610,22 @@ input.wide-num {
 .chart-svg .hit {
   fill: transparent;
 }
-.chart-svg .col.selected .hit {
-  fill: var(--select);
+.chart-svg .col:focus {
+  outline: none;
 }
-.chart-svg .col.clickable {
-  cursor: pointer;
+.chart-svg .col:focus-visible .hit {
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-dasharray: none;
+}
+.chart-svg .value-label {
+  font-size: 11px;
+  font-weight: 600;
 }
 .chart-svg .ghost {
   fill: var(--ghost);
+  stroke: var(--ghost-edge);
+  stroke-width: 1;
 }
 .chart-svg .ghost-solid {
   fill: var(--ghost-solid);
@@ -478,6 +635,8 @@ input.wide-num {
 }
 .chart-svg .nu-light {
   fill: var(--accent-soft);
+  stroke: var(--accent);
+  stroke-width: 1;
 }
 .chart-svg .col.active .nu {
   fill: var(--accent);
@@ -512,7 +671,6 @@ input.wide-num {
 .bar-editor {
   position: absolute;
   top: 40px;
-  transform: translateX(-50%);
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -620,7 +778,7 @@ details.joint summary {
   padding: 3px 0;
 }
 .view-card.source {
-  background: var(--select);
+  background: var(--bg);
 }
 .source-line {
   display: block;
@@ -653,6 +811,9 @@ details.joint summary {
 .wide {
   width: 100%;
 }
+.add-binding {
+  align-self: flex-start;
+}
 .y-row {
   display: flex;
   align-items: center;
@@ -664,18 +825,30 @@ details.joint summary {
 }
 .segmented {
   display: inline-flex;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
-  overflow: hidden;
 }
 .segmented button {
   border: none;
   border-radius: 0;
   padding: 3px 10px;
 }
+.segmented button + button {
+  border-left: 1px solid var(--border);
+}
+.segmented button:first-child {
+  border-radius: 5px 0 0 5px;
+}
+.segmented button:last-child {
+  border-radius: 0 5px 5px 0;
+}
+.segmented button:focus-visible {
+  position: relative;
+  z-index: 1;
+}
 .segmented button.on {
   background: var(--accent);
-  color: white;
+  color: var(--on-accent);
 }
 .field-error {
   color: var(--bad);
@@ -692,19 +865,25 @@ details.joint summary {
 
 .gallery-filter {
   display: flex;
-  justify-content: space-between;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 6px;
   font-size: 12.5px;
   margin-bottom: 8px;
 }
-.chip {
+.gallery-filter .count {
+  margin-left: auto;
+}
+.scene-legend .legend-item {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 1px 2px 1px 10px;
-  border-radius: 12px;
-  background: var(--select);
-  border: 1px solid var(--accent-soft);
+  gap: 4px;
+  margin-right: 8px;
+}
+.swatch.obj-swatch {
+  margin-left: 0;
+  background: color-mix(in srgb, currentColor 35%, transparent);
+  border: 1.5px solid currentColor;
 }
 .gallery {
   display: grid;
@@ -825,4 +1004,39 @@ svg.scene.large {
   font-size: 12.5px;
   line-height: 1.45;
   pointer-events: none;
+}
+/* A pinned help tip can be read and its text selected. */
+.tip.pinned {
+  pointer-events: auto;
+}
+.help-text {
+  max-width: 380px;
+}
+.help-text p {
+  margin: 0 0 6px;
+}
+.help-text p:last-child {
+  margin-bottom: 0;
+}
+.help-text code {
+  font-size: 12px;
+}
+/* Text with a tooltip explaining it. */
+.hint {
+  text-decoration: underline dotted;
+  text-decoration-color: var(--muted);
+  text-underline-offset: 3px;
+  cursor: help;
+}
+.hint:focus {
+  outline: none;
+}
+.hint:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+.field-label .field-name {
+  color: var(--text);
+  font-weight: 600;
 }

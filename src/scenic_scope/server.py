@@ -390,7 +390,7 @@ class AppState:
 
     def require_idle(self) -> None:
         if self.job is not None and self.job.running:
-            raise AppError("a job is running; stop it first", status=409, where="job")
+            raise AppError("sampling is still running; wait for it to finish or click Stop", status=409, where="job")
 
     def _start_job(self, kind: str, target: int, work: Callable[[Job], None]) -> Job:
         self.require_idle()
@@ -416,7 +416,7 @@ class AppState:
     def start_sample(self, n: int, fresh: bool = False, seed: int | None = None) -> Job:
         n = int(n)
         if n <= 0:
-            raise AppError("n must be positive", where="sample")
+            raise AppError("n must be at least 1", where="sample")
         with self.lock:
             if seed is not None:
                 self.workspace["seed"] = int(seed)
@@ -424,7 +424,7 @@ class AppState:
             specs = [dict(s) for s in self.workspace["views"]]
             edited = list(self.workspace["edited"])
             if not specs:
-                raise AppError("define a view first", where="views")
+                raise AppError("add a view first", where="views")
             waiting = [s["name"] for s in specs if needs_y(s)]
             self.build_views([s for s in specs if not needs_y(s)], edited)  # report errors now
             program = self.program()
@@ -493,7 +493,7 @@ class AppState:
     def start_validate(self, n: int, seed: int | None = None) -> Job:
         session = self.session
         if session is None or session.samples is None:
-            raise AppError("sample the program first", where="validate")
+            raise AppError("sample the program first (click Sample)", where="validate")
         try:
             session_patch(session)
         except PatchError as exc:
@@ -536,7 +536,7 @@ class AppState:
     ) -> dict:
         session = self.session
         if session is None or session.samples is None:
-            raise AppError("sample the program first", where="scenes")
+            raise AppError("sample the program first (click Sample)", where="scenes")
         rng = np.random.default_rng(seed)
         with session.lock:
             if view is not None:
@@ -544,7 +544,7 @@ class AppState:
             pprime_idx = None
             if source == "pprime":
                 if self.validation_samples is None:
-                    raise AppError("check P′ by sampling it first", where="scenes")
+                    raise AppError("run Check P′ first", where="scenes")
                 samples, pprime_idx = self.validation_samples
                 n = len(next(iter(pprime_idx.values())))
                 weights = None
@@ -558,7 +558,7 @@ class AppState:
                 weights = None
                 if source == "muprime":
                     if session.w is None:
-                        raise AppError("ν is blocked, so there is no μ̂′", where="scenes")
+                        raise AppError("no patch for this ν, so no reweighted scenes", where="scenes")
                     weights = session.w[session.y_idx]
             else:
                 raise AppError(f"unknown scene source {source!r}", where="scenes")
@@ -764,7 +764,7 @@ def create_app(state: AppState | None = None) -> FastAPI:
 
     def _session() -> Session:
         if state.session is None or state.session.samples is None:
-            raise AppError("sample the program first", where="nu")
+            raise AppError("sample the program first (click Sample)", where="nu")
         return state.session
 
     # Each takes the edited view's name as "view", which may be left out if only one view is edited.

@@ -234,7 +234,7 @@ def test_two_edited_views(sampled):
 
     # Braking half the time needs the pedestrian within 2 at least half the time.
     trial = c.post("/api/patch/preview", json={"nus": {"d": [0.2, 0.2, 0.6]}})
-    assert trial.status_code == 400 and "no distribution" in trial.json()["error"]["message"]
+    assert trial.status_code == 400 and "can't all hold" in trial.json()["error"]["message"]
     assert c.put("/api/nu", json={"view": "d", "nu": [0.2, 0.2, 0.6]}).status_code == 200
     state = c.get("/api/state").json()["state"]["state"]
     assert state["infeasible"] and state["M"] is None and state["joint"]["nu"] is None

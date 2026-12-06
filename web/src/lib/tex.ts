@@ -44,3 +44,45 @@ export function splitMath(s: string): Piece[] {
   if (at < s.length) pieces.push({ text: s.slice(at) });
   return pieces;
 }
+
+const SPOKEN: Record<string, string> = {
+  nu: "ν",
+  mu: "μ",
+  approx: "≈",
+  times: "×",
+  propto: "∝",
+  max: "max",
+  "#": "#",
+  "%": "%",
+  ",": " ",
+  " ": " ",
+};
+
+/**
+ * Plain text for the small set of TeX the UI typesets (\nu, f_\#\hat\mu, P', \hat w = 1, ...), used as the
+ * accessible name of rendered math so screen readers read "ν" rather than KaTeX's markup or TeX source.
+ */
+export function speak(tex: string): string {
+  // Keep \text{...} verbatim (it may hold _ or ^) by swapping it out until the end.
+  const texts: string[] = [];
+  let s = tex.replace(/\\text\{((?:[^{}\\]|\\[a-zA-Z]+\{\}|\\.)*)\}/g, (_, t: string) => {
+    texts.push(
+      t
+        .replace(/\\textbackslash\{\}/g, "\\")
+        .replace(/\\textasciicircum\{\}/g, "^")
+        .replace(/\\textasciitilde\{\}/g, "~")
+        .replace(/\\(.)/g, "$1"),
+    );
+    return `\u0000${texts.length - 1}\u0001`;
+  });
+  const sym = (x: string) => (x.startsWith("\\") ? (SPOKEN[x.slice(1)] ?? x.slice(1)) : x);
+  s = s
+    // \hat x: the letter (or Greek command) with a combining circumflex.
+    .replace(/\\hat\s*(?:\{\s*(\\[a-zA-Z]+|[a-zA-Z])\s*\}|(\\[a-zA-Z]+|[a-zA-Z]))/g, (_, a?: string, b?: string) => `${sym(a ?? b!)}\u0302`)
+    .replace(/\\([a-zA-Z]+|.)/g, (_, c: string) => SPOKEN[c] ?? c)
+    .replace(/'/g, "\u2032")
+    // Sub- and superscripts read inline: f_# → f#, n_{eff} → n eff, \max_y → max y.
+    .replace(/_\{([^{}]*)\}|_(\S)/g, (_, a?: string, b?: string) => (b === "#" ? "#" : ` ${a ?? b}`));
+  s = s.replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
+  return s.replace(/\u0000(\d+)\u0001/g, (_, i: string) => texts[Number(i)]).normalize("NFC");
+}

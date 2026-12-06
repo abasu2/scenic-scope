@@ -81,15 +81,9 @@ def session_patch(session: Session, nus: dict[str, ArrayLike] | None = None) -> 
                     w = jeffrey.weights(nu, session.p_hat)
                     a, M = jeffrey.acceptance_probs(w)
         if blocked:
-            raise PatchError(
-                f"ν puts mass on values with no samples ({', '.join(blocked)}), "
-                "so there is no patch"
-            )
+            raise PatchError(f"no patch: P has no samples of {', '.join(blocked)}")
         if infeasible:
-            raise PatchError(
-                f"no distribution on the combinations of {names} that P's samples have "
-                "gives each of them its ν, so there is no patch"
-            )
+            raise PatchError(f"no patch: the ν's of {names} can't all hold on the combinations P sampled; change one of them")
         views = [m.view for m in marginals]
         for view in views:
             if view.spec is None:

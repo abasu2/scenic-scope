@@ -18,7 +18,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError({ message: "can't reach the scenic-scope server", where: "network" }, 0);
+    throw new ApiError({ message: "Can't reach the scenic-scope server. Is it still running?", where: "network" }, 0);
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {

@@ -61,17 +61,20 @@ Your program appears in the editor on the left. From there:
 1. **Define a view**: a function of the scene whose distribution you want to change (see
    [defining views](#defining-views)).
 2. **Click Sample.** scenic-scope samples scenes from your program and plots the distribution of your view.
-3. **Drag the bars** to the distribution you want. Dragging one bar rescales the others proportionally; click **Lock bars** to drag or type each
-   probability on its own instead, then **Unlock** to rescale them to sum to 100%.
-4. **Open the P′ tab.** It shows your program edited so that the view has your distribution. **Copy** or **Download** gives you
-   the patched program, and **Check P′** samples it to confirm the result.
+3. **Drag the bars** to the distribution you want. Dragging one bar rescales the others proportionally. Double-click a
+   bar to type its value. Click **Edit bars separately** to drag or type each probability on its
+   own instead, then **Rescale & apply**.
+4. **Open the P′ tab.** It shows your program edited so that the view has your distribution. **Check** in the **Check P′** 
+   card samples it to confirm the result.
 
 To give several views their own distributions in one patch, see [editing several views at once](#editing-several-views-at-once).
 
-Click a bar to see example scenes with that value. Edits in the editor are not written back to your `.scenic` file.
+Use **Show** in **Example scenes** to see scenes with a given view value. Edits in the editor are not written back to
+your `.scenic` file.
 
-You can save and load your program, views, and edited distribution as `.json` files using **Save…** and **Load…** 
-(or `scenic-scope serve`) respectively.
+The **File** menu opens a program by its path (**Open program…**), and saves and loads your program, views, and edited
+distribution as `.json` workspaces: **Save workspace…** writes one to a path, **Download workspace** downloads one, and
+**Load workspace…** (or `scenic-scope serve <workspace>.json`) loads one.
 
 ### Defining views
 
@@ -104,9 +107,9 @@ can't write the patched program until you change one of them.
 .venv/bin/scenic-scope serve [target] [--mode2D] [--host HOST] [--port PORT] [--open]
 ```
 
-| Argument      | Default     | What it does |
+| Argument      | Default     | Purpose |
 | ------------- | ----------- | ------------ |
-| `target`      | none        | The `.scenic` program to open, or a workspace `.json` saved with **Save…**. Without one, the app starts with an empty program and you can use **Open…**. |
+| `target`      | none        | The `.scenic` program to open, or a workspace `.json`. By default, the app starts with an empty program and you can use **File ▸ Open program…**. |
 | `--mode2D`    | off         | Compiles the program in Scenic's 2D mode (which driving-domain programs need). The **2D** checkbox in the toolbar also does this. |
 | `--host HOST` | `127.0.0.1` | The address the server listens on. |
 | `--port PORT` | `8765`      | The port the server listens on. |

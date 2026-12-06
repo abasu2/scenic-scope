@@ -1,8 +1,13 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { pct } from "../lib/format";
 
-/** The narrowest a chart is drawn; in a narrower container it is scaled down to fit. */
-export const MIN_W = 640;
+/**
+ * The narrowest a chart is drawn; in a narrower container it is scaled down to fit. Kept small so that at
+ * ordinary window sizes the chart isn't scaled and its text stays the size of the rest of the UI.
+ */
+export const MIN_W = 360;
+/** The narrowest column that still fits a horizontal x label. */
+const MIN_COL = 48;
 export const PAD = { l: 46, r: 10, t: 12 };
 
 /**
@@ -24,9 +29,9 @@ export function useChartWidth() {
   return [ref, width] as const;
 }
 
-/** Whether K columns are too narrow for horizontal x labels: narrower than 12 columns of a MIN_W chart. */
+/** Whether K columns are too narrow for horizontal x labels. */
 export function rotateLabels(K: number, width: number) {
-  return (width - PAD.l - PAD.r) / K < (MIN_W - PAD.l - PAD.r) / 12;
+  return (width - PAD.l - PAD.r) / K < MIN_COL;
 }
 
 /** Horizontal grid lines and percentage ticks at 0, ymax/2 and ymax. */

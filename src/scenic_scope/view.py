@@ -286,6 +286,8 @@ def compile_expr(spec: dict) -> tuple[list[str], CodeType]:
     for b in bindings:
         bname = str(b.get("name", "")).strip()
         expr = str(b.get("expr", "")).strip()
+        if not bname:
+            raise ViewError("a binding needs a name", "bindings")
         if not bname.isidentifier() or keyword.iskeyword(bname):
             raise ViewError(f"binding name {bname!r} is not a valid Python name", "bindings")
         if bname.startswith("__"):
