@@ -774,6 +774,21 @@ details.joint summary {
   flex: 1;
   min-width: 0;
 }
+.view-name-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.view-name-field .field-name {
+  font-size: 12px;
+  font-weight: 600;
+}
+.view-name::placeholder {
+  font-weight: 400;
+  color: var(--muted);
+}
 .view-name.static {
   padding: 3px 0;
 }
@@ -807,6 +822,16 @@ details.joint summary {
   grid-template-columns: 90px auto 1fr auto;
   align-items: center;
   gap: 6px;
+}
+/* "name(x, y) = <expression>", laid out like a binding. */
+.function-row {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: center;
+  gap: 6px;
+}
+.function-row > .mono {
+  overflow-wrap: anywhere;
 }
 .wide {
   width: 100%;
@@ -1021,12 +1046,16 @@ svg.scene.large {
 .help-text code {
   font-size: 12px;
 }
-/* Text with a tooltip explaining it. */
+/* Text with a tooltip explaining it. A border rather than text-decoration, which skips the inline
+   blocks KaTeX typesets math in (the n_eff of "n_eff = …" would go without an underline). */
 .hint {
-  text-decoration: underline dotted;
-  text-decoration-color: var(--muted);
-  text-underline-offset: 3px;
+  border-bottom: 1px dotted var(--muted);
   cursor: help;
+}
+/* A view's source line keeps its tooltip but not the hint styling. */
+.hint.source-line {
+  border-bottom: 1px dashed var(--border);
+  cursor: auto;
 }
 .hint:focus {
   outline: none;

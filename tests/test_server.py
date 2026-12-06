@@ -96,6 +96,18 @@ def test_view_errors_come_back_per_view(client):
     assert err["view"] == "d" and err["field"] == "expr" and "q" in err["message"]
 
 
+def test_view_error_index_counts_waiting_source_views(client):
+    # Source views without values yet are skipped when validating, but an error's index must still
+    # name the view's place in the list the client sent.
+    views_program = PEDESTRIAN.parent / "pedestrian_views.scenic"
+    assert client.post("/api/program/open", json={"path": str(views_program)}).status_code == 200
+    source = [{"name": "brake", "source": True}, {"name": "d", "source": True}]
+    r = client.post("/api/views", json={"views": [*source, {**D_SPEC, "name": ""}]})
+    assert r.status_code == 400
+    (err,) = r.json()["error"]["errors"]
+    assert err["index"] == 2 and err["field"] == "name"
+
+
 def test_reclassify_without_resampling(sampled):
     c = sampled
     session = c.app.state.dmp.session

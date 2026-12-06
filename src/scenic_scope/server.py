@@ -234,14 +234,18 @@ class AppState:
         self.set_program(source, path, mode2D=mode2D, external=True)
 
     def build_views(
-        self, specs: list[dict], edited: list[str] | None = None
+        self, specs: list[dict], edited: list[str] | None = None, skip_waiting: bool = False
     ) -> tuple[list[View], list[View], list[View]]:
         """(all views, the edited ones, the previews) from specs, with errors listed per view.
 
         The edited views keep the specs' order; with none named, the first view is edited.
+        With skip_waiting, source views still waiting for values or bins are left out; an
+        error's index still counts them, so it names the right spec.
         """
         views, errors, names = [], [], set()
         for i, spec in enumerate(specs):
+            if skip_waiting and needs_y(spec):
+                continue
             try:
                 view = View.from_spec(spec)
             except ViewError as exc:
@@ -272,9 +276,7 @@ class AppState:
         specs = self._reconcile(specs)
         # Source views without values or bins wait for the next sample, which detects them.
         waiting = [s for s in specs if needs_y(s)]
-        views, edited_views, also = self.build_views(
-            [s for s in specs if not needs_y(s)], edited
-        )
+        views, edited_views, also = self.build_views(specs, edited, skip_waiting=True)
         with self.lock:
             session = self.session
             resample = False
@@ -369,7 +371,7 @@ class AppState:
         if edited is None:  # version 1 had one edited view, "f"
             edited = [data["f"]] if data.get("f") else []
         p = data.get("program") or {}
-        self.build_views([s for s in data.get("views") or [] if not needs_y(s)])  # validate first
+        self.build_views(data.get("views") or [], skip_waiting=True)  # validate first
         with self.lock:
             self.session = None
             self.clear_validation()
@@ -426,7 +428,7 @@ class AppState:
             if not specs:
                 raise AppError("add a view first", where="views")
             waiting = [s["name"] for s in specs if needs_y(s)]
-            self.build_views([s for s in specs if not needs_y(s)], edited)  # report errors now
+            self.build_views(specs, edited, skip_waiting=True)  # report errors now
             program = self.program()
             preview = self.workspace["preview"]
 

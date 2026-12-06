@@ -8,32 +8,6 @@ import { TrashIcon } from "./Icons";
 import { M, MathText } from "./Math";
 import { tip } from "./Tip";
 
-const VIEWS_HELP = (
-  <>
-    <p>
-      A <b>view</b> sorts each scene into one of a few values, such as the distance from the car to the pedestrian
-      (2, 3 or 4 m) or whether the pedestrian is crossing. When you sample, its bars show how often each value occurs
-      in <M tex="P" />. You drag them to the distribution you want, and scenic-scope edits <M tex="P" /> into{" "}
-      <M tex="P'" /> to match.
-    </p>
-    <p>
-      A view has three parts: <b>bindings</b> measure things in a scene, <b>f</b> turns them into the view's value,
-      and <b>values</b> (or bins) lists what f can return.
-    </p>
-    <p>
-      Example: binding <code>d = distance from ego to ped</code>, then <code>f(d) = round(d)</code> with values{" "}
-      <code>2, 3, 4</code>.
-    </p>
-    <p>
-      Tick <b>
-        edit <M tex="\nu" />
-      </b>{" "}
-      on each view whose distribution you want to set. The others are previews: they show how <M tex="P'" /> changes
-      them.
-    </p>
-  </>
-);
-
 const BINDINGS_HELP = (
   <>
     <p>
@@ -43,15 +17,15 @@ const BINDINGS_HELP = (
     <p>
       Examples: <code>d = distance from ego to ped</code>, <code>h = ped.heading</code>.
     </p>
-    <p>Add one binding per quantity f needs; f uses them by name.</p>
+    <p>Add one binding per quantity the view needs; its function uses them by name.</p>
   </>
 );
 
 const F_HELP = (
   <>
     <p>
-      f computes the view's value for one scene from the bindings, in Python. It should give one of a few values, so
-      round a number, compare it with a threshold, or test a condition.
+      The view's definition. It computes the view value for one scene using Python syntax with the bindings. 
+      It should give one of a few values, so round a number, compare it with a threshold, or test a condition.
     </p>
     <p>
       Examples: <code>round(d)</code>, <code>d &lt; 5</code>, <code>"near" if d &lt; 5 else "far"</code>.
@@ -59,22 +33,6 @@ const F_HELP = (
     <p>
       You can use abs, min, max, round, math functions such as sqrt, atan2 and isclose, and deg (degrees to radians,
       like Scenic's <code>90 deg</code>).
-    </p>
-  </>
-);
-
-const VALUES_HELP = (
-  <>
-    <p>
-      <b>values</b>: every value f can return, separated by commas, e.g. <code>2, 3, 4</code> or{" "}
-      <code>True, False</code>. A value f returns that isn't listed is reported as an error.
-    </p>
-    <p>
-      <b>bins</b>: for a numeric f, increasing edges, e.g. <code>0, 5, 10</code>. The bars are then &lt; 0, [0, 5),
-      [5, 10) and ≥ 10.
-    </p>
-    <p>
-      <b>Detect</b> samples the program briefly and fills these in.
     </p>
   </>
 );
@@ -96,10 +54,16 @@ function parseBins(text: string): number[] {
     .map(Number);
 }
 
-function newView(existing: ViewSpec[]): ViewSpec {
-  let i = existing.length + 1;
-  while (existing.some((v) => v.name === `view${i}`)) i++;
-  return { name: `view${i}`, bindings: [{ name: "", expr: "" }], expr: "", values: [] };
+/** A new view starts without a name: the programmer must give it one before it can be applied. */
+function newView(): ViewSpec {
+  return { name: "", bindings: [{ name: "", expr: "" }], expr: "", values: [] };
+}
+
+/** The greyed-out suggestion shown in the name of the view at `index` until it is named. */
+function suggestedName(views: ViewSpec[], index: number): string {
+  let i = index + 1;
+  while (views.some((v) => v.name === `view${i}`)) i++;
+  return `view${i}`;
 }
 
 /** Apply the draft views; the server reclassifies or resamples as needed. */
@@ -151,13 +115,11 @@ export function ViewsPanel() {
   return (
     <section className="card">
       <div className="card-head">
-        <h2>
-          <Hint tip={VIEWS_HELP}>Views</Hint>
-        </h2>
+        <h2>Views</h2>
         <button
           id="add-view"
           className={draft.views.length === 0 ? "primary" : ""}
-          onClick={() => update([...draft.views, newView(draft.views)], draft.edited, [...draft.keys, freshKey()])}
+          onClick={() => update([...draft.views, newView()], draft.edited, [...draft.keys, freshKey()])}
           disabled={running}
         >
           + Add view
@@ -193,6 +155,7 @@ export function ViewsPanel() {
           <ViewCard
             key={key}
             {...common}
+            placeholder={suggestedName(draft.views, i)}
             onRemove={() =>
               update(
                 draft.views.filter((_, j) => j !== i),
@@ -228,14 +191,17 @@ interface CardProps {
 }
 
 /** The "edit ν" checkbox of a view card. */
-function EditCheckbox({ isEdited, onlyEdited, disabled, onToggleEdited }: CardProps) {
+function EditCheckbox({ spec, isEdited, onlyEdited, disabled, onToggleEdited }: CardProps) {
+  // Edited views are tracked by name, so an unnamed view can't be toggled.
+  const unnamed = !spec.name && !onlyEdited;
+  const why = onlyEdited ? "At least one view must be edited" : unnamed ? "Give the view a name first" : null;
   return (
-    <label className="radio" {...(onlyEdited ? tip("At least one view must be edited") : {})}>
+    <label className="radio" {...(why ? tip(why) : {})}>
       <input
         type="checkbox"
         checked={isEdited}
         onChange={(e) => onToggleEdited(e.target.checked)}
-        disabled={disabled || onlyEdited}
+        disabled={disabled || onlyEdited || unnamed}
       />
       <span>
         edit <M tex="\nu" />
@@ -270,8 +236,8 @@ function SourceViewCard(props: CardProps) {
 }
 
 /** A view built in the form: bindings to Scenic expressions plus a Python expression. */
-function ViewCard(props: CardProps & { onRemove: () => void }) {
-  const { spec, isEdited, errors, disabled, onChange } = props;
+function ViewCard(props: CardProps & { placeholder: string; onRemove: () => void }) {
+  const { spec, isEdited, errors, disabled, onChange, placeholder } = props;
   const bindings = spec.bindings ?? [];
   const err = (field: string) => errors.filter((e) => e.field === field).map((e) => e.message);
   const other = errors.filter((e) => !["name", "bindings", "expr", "values", "bins"].includes(e.field ?? ""));
@@ -281,22 +247,28 @@ function ViewCard(props: CardProps & { onRemove: () => void }) {
   };
 
   const args = bindings.map((b, j) => b.name || argName(j));
+  // The view's function is named after the view; until it has a name, after the suggested one.
+  const fname = spec.name || placeholder;
   return (
     <div className={`view-card${isEdited ? " is-f" : ""}${errors.length ? " has-error" : ""}`}>
       <div className="view-head">
-        <input
-          className="view-name"
-          value={spec.name}
-          onChange={(e) => onChange({ ...spec, name: e.target.value })}
-          disabled={disabled}
-          aria-label="View name"
-        />
+        <label className="view-name-field">
+          <span className="field-name">Name</span>
+          <input
+            className="view-name"
+            value={spec.name}
+            placeholder={placeholder}
+            onChange={(e) => onChange({ ...spec, name: e.target.value })}
+            disabled={disabled}
+            required
+          />
+        </label>
         <EditCheckbox {...props} />
         <button
           className="icon"
           onClick={props.onRemove}
           disabled={disabled}
-          aria-label={`Remove view ${spec.name}`}
+          aria-label={`Remove view ${spec.name || placeholder}`}
           {...tip("Remove view")}
         >
           <TrashIcon />
@@ -308,7 +280,7 @@ function ViewCard(props: CardProps & { onRemove: () => void }) {
         <Hint tip={BINDINGS_HELP} className="field-name">
           Bindings
         </Hint>{" "}
-        — what to measure in each scene, in Scenic
+        — what to measure (Scenic expression)
       </div>
       {bindings.map((b, j) => (
         <div className="binding" key={j}>
@@ -350,7 +322,13 @@ function ViewCard(props: CardProps & { onRemove: () => void }) {
 
       <div className="field-label">
         <Hint tip={F_HELP} className="field-name">
-          f(
+          Definition
+        </Hint>{" "}
+        — the view's definition (Python expression with bindings)
+      </div>
+      <div className="function-row">
+        <span className="mono">
+          <span className={spec.name ? "" : "muted"}>{fname}</span>(
           {args.map((a, j) => (
             <span key={j} className={bindings[j].name ? "" : "muted"}>
               {j > 0 && ", "}
@@ -358,17 +336,17 @@ function ViewCard(props: CardProps & { onRemove: () => void }) {
             </span>
           ))}
           )
-        </Hint>{" "}
-        = the view's value for a scene, in Python using the bindings
+        </span>
+        <span>=</span>
+        <input
+          className="mono"
+          value={spec.expr}
+          placeholder={args[0] ?? "x"}
+          onChange={(e) => onChange({ ...spec, expr: e.target.value })}
+          disabled={disabled}
+          aria-label="View expression"
+        />
       </div>
-      <input
-        className="mono wide"
-        value={spec.expr}
-        placeholder={args[0] ?? "x"}
-        onChange={(e) => onChange({ ...spec, expr: e.target.value })}
-        disabled={disabled}
-        aria-label="View expression"
-      />
       <Errors messages={err("expr")} />
 
       <YRow spec={spec} onChange={onChange} disabled={disabled} />
@@ -428,10 +406,7 @@ function YRow({ spec, onChange, disabled }: { spec: ViewSpec; onChange: (s: View
   return (
     <>
       <div className="field-label">
-        <Hint tip={VALUES_HELP} className="field-name">
-          Values
-        </Hint>{" "}
-        — what {spec.source ? "the view" : "f"} can return
+        <span className="field-name">Output values</span>
       </div>
       <div className="y-row">
         <div className="segmented" role="group" aria-label="Kind of values">

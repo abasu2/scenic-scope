@@ -58,12 +58,12 @@ export function ReadoutLine({ est, ro }: { est: Estimates; ro: ShownReadout }) {
       <Hint tip={keepsTip(ro.M)}>
         Patch keeps <b>{pct(1 / ro.M)}</b> of scenes
       </Hint>
-      <Hint tip={costTip(ro.M)}>
+      <span>
         <M tex="P'" />: ≈ <b>{iterations(est.mean_iters_P * ro.M)}</b>/scene{" "}
         <span className="muted">
           (<M tex="P" />: {iterations(est.mean_iters_P)})
         </span>
-      </Hint>
+      </span>
     </div>
   );
 }

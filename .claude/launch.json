@@ -4,8 +4,24 @@
     {
       "name": "scenic-scope",
       "runtimeExecutable": ".venv/bin/scenic-scope",
-      "runtimeArgs": ["serve", "examples/pedestrian.scenic", "--port", "8765"],
+      "runtimeArgs": [
+        "serve",
+        "examples/pedestrian.scenic",
+        "--port",
+        "8765"
+      ],
       "port": 8765
+    },
+    {
+      "name": "scenic-scope-views",
+      "runtimeExecutable": ".venv/bin/scenic-scope",
+      "runtimeArgs": [
+        "serve",
+        "examples/pedestrian_views.scenic",
+        "--port",
+        "8766"
+      ],
+      "port": 8766
     }
   ]
 }
