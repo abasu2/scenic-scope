@@ -168,6 +168,7 @@ function ProgramEditor() {
           base,
           themeSlot.of(themeFor(dark)),
           editableSlot.of(editable(useStore.getState().connected)),
+          EditorView.lineWrapping,
           EditorView.contentAttributes.of({ "aria-label": "Scenic program P" }),
           EditorView.updateListener.of((u) => {
             if (!u.docChanged || remote.current) return;

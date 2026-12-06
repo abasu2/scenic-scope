@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { connect } from "./api";
 import { NuCards } from "./components/NuChart";
 import { PreviewCard } from "./components/PreviewChart";
 import { ProgramPane } from "./components/ProgramPane";
 import { MathText } from "./components/Math";
 import { SceneGallery } from "./components/SceneGallery";
+import { Splitter, useSplit } from "./components/Splitter";
 import { TipLayer } from "./components/Tip";
 import { Toolbar } from "./components/Toolbar";
 import { ValidationPanel } from "./components/ValidationPanel";
@@ -14,13 +15,21 @@ import { onMessage, setStore, useStore } from "./store";
 export function App() {
   useEffect(() => connect(onMessage, (connected) => setStore({ connected })), []);
   const announcement = useStore((s) => s.announcement);
+  const layout = useRef<HTMLElement>(null);
+  const [split, setSplit] = useSplit();
   return (
     <div className="app">
       <Toolbar />
       <Disconnected />
       <Notice />
-      <main className="layout">
+      <main
+        className="layout"
+        ref={layout}
+        // Scaled by 100: once one column sits at its minimum, a flex factor under 1 wouldn't fill the rest.
+        style={{ "--left": `${split * 100}fr`, "--right": `${(1 - split) * 100}fr` } as CSSProperties}
+      >
         <ProgramPane />
+        <Splitter container={layout} split={split} onChange={setSplit} />
         <div className="side">
           <ViewsPanel />
           <NuCards />
