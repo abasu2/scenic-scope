@@ -6,7 +6,19 @@ import { currentReadout, rawNu, type ShownReadout } from "../lib/readout";
 import { texText } from "../lib/tex";
 import { announce, attempt, markUnsaved, setStore, showProgramTab, useStore } from "../store";
 import type { Estimates, Marginal } from "../types";
-import { Hatch, PAD, plotHeight, rotateLabels, SvgMath, useChartWidth, Whisker, XLabel, YAxis } from "./chart";
+import {
+  Hatch,
+  PAD,
+  plotHeight,
+  rotateLabels,
+  SvgMath,
+  useChartWidth,
+  useEasedNumber,
+  useHeldYMax,
+  Whisker,
+  XLabel,
+  YAxis,
+} from "./chart";
 import { ResetIcon, UndoIcon } from "./Icons";
 import { JointCard, ReadoutLine } from "./JointCard";
 import { M } from "./Math";
@@ -112,6 +124,47 @@ function discardLocked(view: string) {
   setStore((s) => ({ nuLocked: s.nuLocked.filter((v) => v !== view), localNu: without(s.localNu, view) }));
 }
 
+/**
+ * Handlers for the element around a view's ν chart that keep nuEngaged naming the view while the pointer is over
+ * it or keyboard focus is in it. Focus from a mouse click doesn't count, or a clicked bar would hold the axis
+ * after the pointer had left.
+ */
+function useEngaged(view: string) {
+  const pointer = useRef(false);
+  const focus = useRef(false);
+  const sync = () => {
+    const on = pointer.current || focus.current;
+    const cur = useStore.getState().nuEngaged;
+    if (on && cur !== view) setStore({ nuEngaged: view });
+    else if (!on && cur === view) setStore({ nuEngaged: null });
+  };
+  useEffect(
+    () => () => {
+      if (useStore.getState().nuEngaged === view) setStore({ nuEngaged: null });
+    },
+    [view],
+  );
+  return {
+    onPointerEnter: () => {
+      pointer.current = true;
+      sync();
+    },
+    onPointerLeave: () => {
+      pointer.current = false;
+      sync();
+    },
+    onFocus: (e: React.FocusEvent) => {
+      focus.current = e.target.matches(":focus-visible");
+      sync();
+    },
+    onBlur: (e: React.FocusEvent) => {
+      if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+      focus.current = false;
+      sync();
+    },
+  };
+}
+
 /** A ν card per edited view, after a card for their joint view when there are several. */
 export function NuCards() {
   const est = useStore((s) => s.est);
@@ -153,6 +206,7 @@ function NuCard({ est, m, ro, single, first }: { est: Estimates; m: Marginal; ro
   const unsampled = m.labels.filter((_, i) => raw[i] > 0 && !m.supported[i]);
   const titleId = useId();
   const canUndo = history > 0 && !locked;
+  const engaged = useEngaged(m.view);
 
   return (
     <section
@@ -218,8 +272,10 @@ function NuCard({ est, m, ro, single, first }: { est: Estimates; m: Marginal; ro
           Desired <M tex="\nu" />
         </span>
       </div>
-      <NuChart est={est} m={m} nu={raw} ro={barRo} locked={locked} single={single} />
-      {locked && <ProbInputs m={m} nu={raw} />}
+      <div {...engaged}>
+        <NuChart est={est} m={m} nu={raw} ro={barRo} locked={locked} single={single} />
+        {locked && <ProbInputs m={m} nu={raw} />}
+      </div>
       {est.nu_edited && (
         <div className="card-foot">
           <button className="link" onClick={() => showProgramTab("P'")}>
@@ -353,9 +409,14 @@ function NuChart({
   const rows = !rotateLabels(K, W);
   const H = PAD.t + PH + (rows ? (single ? 54 : 24) : 72);
   const bw = (W - PAD.l - PAD.r) / K;
-  const ymax = drag.current?.active ? drag.current.ymax : niceMax(Math.max(...m.ci_hi, ...nu) * 1.1);
+  // While the chart is being edited its axis doesn't shrink, and while a bar is dragged it doesn't change at all, so
+  // the bars don't rescale under the pointer. ymax labels the axis; the bars ease to it.
+  const engaged = useStore((s) => s.nuEngaged === m.view);
+  const held = useHeldYMax(niceMax(Math.max(...m.ci_hi, ...nu) * 1.1), engaged || !!drag.current?.active);
+  const ymax = drag.current?.active ? drag.current.ymax : held;
+  const shownYmax = useEasedNumber(ymax);
   const base = PAD.t + PH;
-  const yOf = (p: number) => PAD.t + PH * (1 - Math.min(p, ymax) / ymax);
+  const yOf = (p: number) => PAD.t + PH * (1 - Math.min(p, shownYmax) / shownYmax);
   const activeK = drag.current?.active ? drag.current.k : null;
 
   const toLocal = (e: React.PointerEvent) => {

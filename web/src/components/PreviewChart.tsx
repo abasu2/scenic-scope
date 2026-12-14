@@ -3,7 +3,8 @@ import { nEff, previewAfter } from "../lib/jeffrey";
 import { int, niceMax, pct } from "../lib/format";
 import { currentReadout } from "../lib/readout";
 import { attempt, setStore, useStore } from "../store";
-import { PAD, plotHeight, rotateLabels, useChartWidth, XLabel, YAxis } from "./chart";
+import type { Estimates } from "../types";
+import { PAD, plotHeight, rotateLabels, useChartWidth, useEasedNumber, useHeldYMax, XLabel, YAxis } from "./chart";
 import { Hint } from "./Hint";
 import { M } from "./Math";
 import { tip } from "./Tip";
@@ -14,10 +15,15 @@ const BASE_PH = 120;
 /** How a second view g changes under μ̂′, recomputed live from the (f, g) count table while ν is dragged. */
 export function PreviewCard() {
   const est = useStore((s) => s.est);
+  if (!est || est.previews.length === 0) return null;
+  return <Preview est={est} />;
+}
+
+function Preview({ est }: { est: Estimates }) {
   const localNu = useStore((s) => s.localNu);
+  const editingNu = useStore((s) => s.nuEngaged !== null);
   const [chartRef, W] = useChartWidth();
   const PH = plotHeight(BASE_PH, W);
-  if (!est || est.previews.length === 0) return null;
   const preview = est.previews.find((p) => p.name === est.preview_name) ?? est.previews[0];
   // Reweighting by the joint view's ŵ, for the ν's on screen (locked edits rescaled to sum to 1).
   const shown = currentReadout(est, localNu);
@@ -31,9 +37,11 @@ export function PreviewCard() {
   const rotate = rotateLabels(K, W);
   const H = PAD.t + PH + (rotate ? 52 : 24);
   const bw = (W - PAD.l - PAD.r) / K;
-  const ymax = niceMax(Math.max(...before, ...(after ?? [0])) * 1.1);
+  // While a ν chart is being edited the axis doesn't shrink, so it doesn't rescale as the bars follow the drag.
+  const ymax = useHeldYMax(niceMax(Math.max(...before, ...(after ?? [0])) * 1.1), editingNu);
+  const shownYmax = useEasedNumber(ymax);
   const base = PAD.t + PH;
-  const yOf = (v: number) => PAD.t + PH * (1 - Math.min(v, ymax) / ymax);
+  const yOf = (v: number) => PAD.t + PH * (1 - Math.min(v, shownYmax) / shownYmax);
 
   const choose = (name: string) => {
     setStore({ est: { ...est, preview_name: name } });

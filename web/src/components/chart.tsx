@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { pct } from "../lib/format";
 
 /**
@@ -44,6 +44,47 @@ const BASE_W = 640;
  */
 export function plotHeight(basePH: number, width: number) {
   return Math.round((basePH * Math.max(width, BASE_W)) / BASE_W);
+}
+
+/**
+ * A chart's ymax that holds still while the user is editing it: while hold is true it can grow, so that no bar is
+ * cut off, but never shrink. Once hold is false it fits again.
+ */
+export function useHeldYMax(fit: number, hold: boolean): number {
+  const held = useRef(fit);
+  held.current = hold ? Math.max(held.current, fit) : fit;
+  return held.current;
+}
+
+/**
+ * target, eased over ms when it changes, for drawing bars against a new ymax. Tick labels should use target
+ * itself: the grid lines stay put while the bars ease, so the change reads as one of scale, not of the data.
+ */
+export function useEasedNumber(target: number, ms = 200): number {
+  const [shown, setShown] = useState(target);
+  const current = useRef(target);
+  useEffect(() => {
+    const from = current.current;
+    if (from === target) return;
+    const set = (v: number) => {
+      current.current = v;
+      setShown(v);
+    };
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      set(target);
+      return;
+    }
+    const t0 = performance.now();
+    let frame = 0;
+    const step = (now: number) => {
+      const f = Math.min(1, (now - t0) / ms);
+      set(from + (target - from) * (1 - (1 - f) ** 3));
+      if (f < 1) frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [target, ms]);
+  return shown;
 }
 
 /** Horizontal grid lines and percentage ticks at 0, ymax/2 and ymax. */
