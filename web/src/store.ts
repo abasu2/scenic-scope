@@ -39,6 +39,11 @@ interface Store {
   nuLocked: string[];
   /** Per edited view, the ν's it had before each change, most recent last, for Undo; null when ν followed f#μ̂. */
   nuHistory: Record<string, (number[] | null)[]>;
+  /**
+   * The view whose ν chart is being edited (pointer over it, or keyboard focus in it). While set, the y axes of
+   * that chart and of the P′ preview don't shrink, so they don't rescale under the user.
+   */
+  nuEngaged: string | null;
   /** A view value picked in the scene gallery's Show menu, which filters the gallery. */
   selection: Selection | null;
   notice: ErrorInfo | null;
@@ -101,6 +106,7 @@ export const useStore = create<Store>(() => ({
   localNu: {},
   nuLocked: [],
   nuHistory: {},
+  nuEngaged: null,
   selection: null,
   notice: null,
   programError: null,
@@ -183,6 +189,7 @@ export function onMessage(msg: ServerMessage) {
           nuHistory: Object.fromEntries(Object.entries(s.nuHistory).filter(([v]) => same(v))),
         });
       }
+      if (s.nuEngaged !== null && !same(s.nuEngaged)) setStore({ nuEngaged: null });
       // Forget a selected bar whose view or value no longer exists.
       const sel = s.selection;
       if (sel) {

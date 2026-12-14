@@ -364,9 +364,63 @@ input.wide-num {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(340px, 1fr) minmax(420px, 1.15fr);
-  gap: 14px;
+  /* --left / --right come from the splitter; the minimums match MIN_LEFT / MIN_RIGHT in Splitter.tsx. */
+  grid-template-columns: minmax(340px, var(--left, 1fr)) 14px minmax(420px, var(--right, 1.15fr));
   padding: 14px 16px 0;
+}
+.splitter {
+  position: relative;
+  height: calc(100% - 14px);
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+/* A thin rule that thickens and takes the accent color when hovered, focused or dragged. */
+.splitter::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  border-radius: 2px;
+  background: transparent;
+  transition: background 0.12s, width 0.12s;
+}
+/* Grip dots in the middle, so the bar reads as grabbable. */
+.splitter::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 4px;
+  height: 21px; /* three dots at 7px spacing */
+  transform: translate(-50%, -50%);
+  background: radial-gradient(circle, var(--border-strong) 1.2px, transparent 1.5px) center / 4px 7px repeat-y;
+  opacity: 0.7;
+}
+.splitter:hover::before,
+.splitter.dragging::before {
+  width: 4px;
+  background: var(--accent-soft);
+}
+.splitter:focus-visible::before {
+  width: 4px;
+  background: var(--accent);
+}
+.splitter:hover::after,
+.splitter.dragging::after,
+.splitter:focus-visible::after {
+  opacity: 0;
+}
+body.splitting {
+  cursor: col-resize;
+  user-select: none;
+}
+body.splitting iframe,
+body.splitting canvas {
+  pointer-events: none;
 }
 .side {
   display: flex;
@@ -384,7 +438,11 @@ input.wide-num {
   }
   .layout {
     grid-template-columns: 1fr;
+    gap: 14px;
     padding: 14px 16px;
+  }
+  .splitter {
+    display: none;
   }
   .side {
     overflow: visible;
